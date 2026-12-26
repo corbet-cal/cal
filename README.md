@@ -1,14 +1,17 @@
-# call: the calendar family's contract
+# cal: the calendar family's contract
 
 <!-- ccid:security:begin (rendered by ccid render; do not edit by hand) -->
 **Security and dependencies:** watched by Renovate (with OSV vulnerability alerts); an update is merged only when its tests pass. See the [security policy](SECURITY.md).
 <!-- ccid:security:end -->
 
-`call` is the library piece of the calendar family (`cal` + `l`). It runs
-nothing. It holds what every other piece of the family, and every system
+`cal` is the root of the calendar family and its library. It runs nothing. It
+holds what every other piece of the family, and every system
 built on calendars, agrees on: the house convention as this family
 implements it, the nouns, the operations of each slot, the events, and the
 tests that prove an implementation keeps them.
+
+Through version 0.3.0 this crate was called `call`. That name now belongs to
+the piece for meetings and calls; the interfaces of the library are unchanged.
 
 ## The model in one page
 
@@ -68,7 +71,7 @@ Rules:
 | i | calendars come in from files and old systems | unstable |
 | j | our own lasting record of the envelopes | draft |
 | k | the state of credentials for outside calendars, never values | draft |
-| l | this crate: the convention, nouns, `CalendarStore`, erasure | no trait of its own |
+| l | meetings and calls (`call`) | no trait of its own yet |
 | m | health and counts | unstable |
 | n | reminders reach people (delivered by the mail family) | draft |
 | o | read-only calendars we publish | unstable |
@@ -91,8 +94,8 @@ written when something first needs them.
 ## Use
 
 ```rust
-use call::contract::{self, block_on};
-use call::memory::Memory;
+use cal::contract::{self, block_on};
+use cal::memory::Memory;
 
 block_on(contract::booking(&Memory::new())); // panics on the first broken rule
 ```

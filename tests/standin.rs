@@ -1,13 +1,13 @@
 //! The stand-in passes the contract.
 
-use call::contract::{self, Seed, block_on, cx};
-use call::convention::party::Party;
-use call::memory::{DeclaredCalendars, Memory};
-use call::noun::{Lengths, Place, WeeklyWindow, WorkingHours};
-use call::slots::f::Availability;
-use call::store::CalendarStore;
-use call::time::{Date, LocalTime, Span, Weekday, Zone};
-use call::{Slot, Stability};
+use cal::contract::{self, Seed, block_on, cx};
+use cal::convention::party::Party;
+use cal::memory::{DeclaredCalendars, Memory};
+use cal::noun::{Lengths, Place, WeeklyWindow, WorkingHours};
+use cal::slots::f::Availability;
+use cal::store::CalendarStore;
+use cal::time::{Date, LocalTime, Span, Weekday, Zone};
+use cal::{Slot, Stability};
 
 #[test]
 fn store() {
@@ -96,13 +96,13 @@ fn agent() {
         calendar: cal.id,
     });
     let guest = Party::Unresolved {
-        address: call::convention::address::Address::parse("g@example.org").unwrap(),
+        address: cal::convention::address::Address::parse("g@example.org").unwrap(),
         name: None,
     };
-    let b = block_on(call::slots::b::Bookings::book(
+    let b = block_on(cal::slots::b::Bookings::book(
         &m,
         &cx("ag2"),
-        call::slots::b::BookingRequest {
+        cal::slots::b::BookingRequest {
             meeting_type: ty.id,
             guest: guest.clone(),
             start: contract::at(0, 10, 0),
@@ -122,10 +122,10 @@ fn agent() {
         ("cal.b.offer", offer),
         ("cal.b.cancel", cancel),
     ));
-    let after = block_on(call::slots::b::Bookings::booking(&m, &b.id)).unwrap();
+    let after = block_on(cal::slots::b::Bookings::booking(&m, &b.id)).unwrap();
     assert_eq!(
         after.status,
-        call::noun::BookingStatus::Cancelled,
+        cal::noun::BookingStatus::Cancelled,
         "the approved call ran"
     );
     let kinds: Vec<String> = m.envelopes().into_iter().map(|e| e.kind).collect();
@@ -133,7 +133,7 @@ fn agent() {
     assert!(kinds.contains(&"cal.approval.given".to_owned()));
 }
 
-fn office(owner: &call::id::PersonId) -> WorkingHours {
+fn office(owner: &cal::id::PersonId) -> WorkingHours {
     WorkingHours {
         owner: *owner,
         time_zone: Zone::utc(),
@@ -210,10 +210,9 @@ fn calendar_event_json_uses_jscalendar_names() {
     let m = Memory::new();
     let p = m.seed_member("json");
     let cal = block_on(m.create_calendar(&cx("j1"), &p, "work")).unwrap();
-    let new = call::noun::NewEvent::simple(
+    let new = cal::noun::NewEvent::simple(
         "x",
-        call::time::When::timed(contract::at(0, 9, 0), contract::at(0, 10, 0), Zone::utc())
-            .unwrap(),
+        cal::time::When::timed(contract::at(0, 9, 0), contract::at(0, 10, 0), Zone::utc()).unwrap(),
     );
     let e = block_on(m.create_event(&cx("j2"), &cal.id, new)).unwrap();
     let v = serde_json::to_value(&e).unwrap();
@@ -229,6 +228,6 @@ fn calendar_event_json_uses_jscalendar_names() {
     ] {
         assert!(v.get(key).is_some(), "member {key}");
     }
-    let back: call::noun::CalendarEvent = serde_json::from_value(v).unwrap();
+    let back: cal::noun::CalendarEvent = serde_json::from_value(v).unwrap();
     assert_eq!(back, e);
 }

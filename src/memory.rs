@@ -127,7 +127,7 @@ fn ics(method: Method, e: &CalendarEvent, to: &[crate::convention::address::Addr
     let span = e.when.span(0);
     let method = serde_json::to_value(method).unwrap_or_default();
     let mut out = format!(
-        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//call//standin//EN\r\nMETHOD:{}\r\nBEGIN:VEVENT\r\nUID:{}\r\nSEQUENCE:{}\r\nDTSTART:{}\r\nDTEND:{}\r\nSUMMARY:{}\r\n",
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//cal//standin//EN\r\nMETHOD:{}\r\nBEGIN:VEVENT\r\nUID:{}\r\nSEQUENCE:{}\r\nDTSTART:{}\r\nDTEND:{}\r\nSUMMARY:{}\r\n",
         method.as_str().unwrap_or("request").to_uppercase(),
         e.uid,
         e.sequence,

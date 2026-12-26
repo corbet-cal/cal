@@ -2,12 +2,12 @@
 //! load them. The files are the shared thing; this is the calendar
 //! family's reading of them.
 
-use call::convention::address::Address;
-use call::convention::agent::{Manifest, Refusal};
-use call::convention::envelope::Envelope;
-use call::convention::id::AnyId;
-use call::convention::party::Party;
-use call::convention::time::{Instant, ZonedTime};
+use cal::convention::address::Address;
+use cal::convention::agent::{Manifest, Refusal};
+use cal::convention::envelope::Envelope;
+use cal::convention::id::AnyId;
+use cal::convention::party::Party;
+use cal::convention::time::{Instant, ZonedTime};
 use serde_json::Value;
 
 fn load(name: &str) -> Value {
@@ -157,7 +157,7 @@ fn manifests() {
 
 #[test]
 fn id_map_contract() {
-    call::contract::block_on(call::convention::external::id_map(
-        &call::convention::external::MemoryIdMap::default(),
+    cal::contract::block_on(cal::convention::external::id_map(
+        &cal::convention::external::MemoryIdMap::default(),
     ));
 }

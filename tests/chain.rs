@@ -12,27 +12,27 @@
 //! operations the calendar calls and emit their own envelopes. The whole
 //! chain is printed as a tree from the envelopes' causes.
 
-use call::Result;
-use call::contract::{at, block_on};
-use call::convention::address::Address;
-use call::convention::agent::{Context, IdempotencyKey, Refusal};
-use call::convention::envelope::{Actor, Cause, Envelope, EnvelopeId, RunId, Source};
-use call::convention::external::External;
-use call::convention::id::AnyId;
-use call::convention::party::Party;
-use call::id::{BookingId, PersonId};
-use call::memory::Memory;
-use call::noun::{BookingStatus, Lengths, MeetingType, Place, Trigger, WeeklyWindow, WorkingHours};
-use call::slots::b::{
+use cal::Result;
+use cal::contract::{at, block_on};
+use cal::convention::address::Address;
+use cal::convention::agent::{Context, IdempotencyKey, Refusal};
+use cal::convention::envelope::{Actor, Cause, Envelope, EnvelopeId, RunId, Source};
+use cal::convention::external::External;
+use cal::convention::id::AnyId;
+use cal::convention::party::Party;
+use cal::id::{BookingId, PersonId};
+use cal::memory::Memory;
+use cal::noun::{BookingStatus, Lengths, MeetingType, Place, Trigger, WeeklyWindow, WorkingHours};
+use cal::slots::b::{
     BookingRequest, Bookings, PaymentRequest, Payments, PlaceGrant, PlaceProvider, PlaceRequest,
 };
-use call::slots::f::Availability;
-use call::slots::h::{Intake, Receipt};
-use call::slots::n::{NewReminder, Reminders};
-use call::slots::u::Member;
-use call::slots::x::{Exchange, Mail, MailSend, Outgoing};
-use call::store::CalendarStore;
-use call::time::{Instant, LocalTime, Weekday, Zone};
+use cal::slots::f::Availability;
+use cal::slots::h::{Intake, Receipt};
+use cal::slots::n::{NewReminder, Reminders};
+use cal::slots::u::Member;
+use cal::slots::x::{Exchange, Mail, MailSend, Outgoing};
+use cal::store::CalendarStore;
+use cal::time::{Instant, LocalTime, Weekday, Zone};
 use serde_json::json;
 use std::collections::{BTreeMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -277,7 +277,7 @@ impl Calendar {
             .send(
                 &Context::reacting(Actor::rule("cal.x.invite"), e, "invite"),
                 Outgoing {
-                    method: call::noun::Method::Request,
+                    method: cal::noun::Method::Request,
                     event,
                     to: vec![guest.clone()],
                 },
@@ -452,10 +452,10 @@ fn paid_recorded_consultation() {
         account: External::new("directory", "user", "host").unwrap(),
         address: Address::parse("host@example.org").unwrap(),
     });
-    let setup = call::contract::cx("setup");
+    let setup = cal::contract::cx("setup");
     let cal = block_on(c.cal.create_calendar(&setup, &host, "consultations")).unwrap();
     block_on(c.cal.set_working_hours(
-        &call::contract::cx("hours"),
+        &cal::contract::cx("hours"),
         WorkingHours {
             owner: host,
             time_zone: Zone::utc(),
@@ -471,7 +471,7 @@ fn paid_recorded_consultation() {
     let ty = c
         .cal
         .add_meeting_type(MeetingType {
-            id: call::id::MeetingTypeId::mint().unwrap(),
+            id: cal::id::MeetingTypeId::mint().unwrap(),
             owner: host,
             title: "Paid consultation".into(),
             lengths: Lengths::single(60).unwrap(),

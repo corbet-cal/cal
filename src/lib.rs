@@ -1,6 +1,6 @@
 //! The calendar family's contract.
 //!
-//! This crate is the library piece of the calendar family (`cal` + `l`).
+//! This crate is the root of the calendar family and its library.
 //! It holds:
 //!
 //! * the house convention as the calendar family implements it
@@ -48,7 +48,7 @@ pub enum Stability {
     /// Only the promise is written down; operations are written when
     /// something first needs them.
     Unstable,
-    /// The letter carries no trait (the library itself, the private why).
+    /// The letter carries no trait (meetings and calls, the private why).
     NoInterface,
 }
 
@@ -148,9 +148,7 @@ impl Slot {
             Slot::K => {
                 "The state of the credentials the family holds for outside calendars, never their values."
             }
-            Slot::L => {
-                "The convention, the nouns, the central calendar interface and the contract itself."
-            }
+            Slot::L => "People meet and call each other, at a time in the calendar or right away.",
             Slot::M => "Health and counts of the family, for alerts.",
             Slot::N => "Reminders and agendas reach people at the right time.",
             Slot::O => "Read-only calendars we publish to others.",
