@@ -3,8 +3,8 @@
 //! family's reading of them.
 
 use cal::convention::address::Address;
-use cal::convention::agent::{Manifest, Refusal};
-use cal::convention::envelope::Envelope;
+use cal::convention::agent::{Context, IdempotencyKey, Manifest, Refusal};
+use cal::convention::envelope::{Actor, Envelope, check_operation};
 use cal::convention::id::AnyId;
 use cal::convention::party::Party;
 use cal::convention::time::{Date, Instant, ZonedTime};
@@ -190,4 +190,64 @@ fn id_map_contract() {
     cal::contract::block_on(cal::convention::external::id_map(
         &cal::convention::external::MemoryIdMap::default(),
     ));
+}
+
+#[test]
+fn a_derived_key_stays_a_key_and_two_steps_never_share_one() {
+    let key = IdempotencyKey::new("k1").expect("a key");
+    let step = "a\nb \"c\" \u{e9}";
+    let derived = key.derive(step);
+    assert_eq!(derived.as_str(), "k1/a%0Ab%20\"c\"%20%C3%A9");
+    assert_eq!(IdempotencyKey::new(derived.as_str()), Ok(derived.clone()));
+    assert_eq!(key.derive(step), derived);
+    // What the escape writes, a step cannot write itself.
+    assert_ne!(key.derive("a\nb"), key.derive("a%0Ab"));
+    assert_ne!(key.derive("a/b"), key.derive("a").derive("b"));
+}
+
+#[test]
+fn a_long_derived_key_keeps_its_step() {
+    let long = IdempotencyKey::new(&"x".repeat(128)).expect("a key");
+    let (a, b) = (long.derive("a"), long.derive("b"));
+    assert_ne!(a, b);
+    assert_ne!(a, long);
+    assert_eq!(IdempotencyKey::new(a.as_str()), Ok(a.clone()));
+    // Pinned: a stored key derives the same way in the next release.
+    let pinned = format!("{}%#26207a458fb6506437c847aa772fc3ad", "x".repeat(94));
+    assert_eq!(a.as_str(), pinned);
+    // The cut never splits an escape, wherever it falls.
+    for length in 1..=3 {
+        let key = IdempotencyKey::new(&"x".repeat(length)).expect("a key");
+        let derived = key.derive(&"\n".repeat(60));
+        assert!(derived.as_str().len() <= 128, "{derived:?}");
+        let (head, hash) = derived.as_str().split_once("%#").expect("cut");
+        assert_eq!(hash.len(), 32, "{derived:?}");
+        let escaped = head.split_once('/').expect("a step").1;
+        assert_eq!(escaped, "%0A".repeat(escaped.len() / 3), "{derived:?}");
+    }
+}
+
+#[test]
+fn the_key_of_a_reaction_is_a_key() {
+    let f = load("envelopes.json");
+    let e: Envelope = serde_json::from_value(list(&f, "valid")[0].clone()).expect("an envelope");
+    let cx = Context::reacting(Actor::rule("cal.b.paid"), &e, "a\nb");
+    assert_eq!(cx.key.as_str(), format!("{}/a%0Ab", e.id));
+}
+
+#[test]
+fn an_operation_names_a_slot_or_a_noun() {
+    for name in ["cal.b.book", "cgs.order.submit", "cso.post.create"] {
+        assert_eq!(check_operation(name), Ok(()), "{name}");
+    }
+    for name in [
+        "order.submit",
+        "cgs.Order.submit",
+        "cgs..submit",
+        "cgs.order",
+        "cgs.a.b.c",
+        "cgs.1.submit",
+    ] {
+        assert!(check_operation(name).is_err(), "{name}");
+    }
 }

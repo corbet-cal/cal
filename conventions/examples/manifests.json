@@ -164,7 +164,7 @@
       }
     },
     {
-      "why": "name not <family>.<slot>.<verb>",
+      "why": "name not <family>.<slot or noun>.<verb>",
       "manifest": {
         "tools": [
           {

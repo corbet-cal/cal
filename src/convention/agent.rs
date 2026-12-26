@@ -12,7 +12,7 @@
 //!   string chosen by the caller; a UUID is recommended).
 //!
 //! * Each family's `a` slot publishes a [`Manifest`]: operations named
-//!   `<family>.<slot>.<verb>`, each with its input and output (JSON Schema)
+//!   `<family>.<slot or noun>.<verb>`, each with its input and output (JSON Schema)
 //!   and an [`Effect`] class.
 //! * A caller acts for a person within a [`Grant`]. Every operation that
 //!   changes something takes a [`Context`]: the actor, the cause, the
@@ -230,11 +230,45 @@ impl IdempotencyKey {
     pub fn as_str(&self) -> &str {
         &self.0
     }
-    /// A key for a step taken on behalf of this one (stable on repeat).
+    /// A key for a step taken on behalf of this one, stable on repeat:
+    /// `<key>/<step>`. In the step, `%`, `/` and every byte a key
+    /// cannot carry is written `%XX`, so two steps never give one key.
+    /// A result over 128 characters keeps its start and ends in `%#`
+    /// and a 128-bit hash of the whole.
     pub fn derive(&self, step: &str) -> Self {
-        let s = format!("{}/{step}", self.0);
-        IdempotencyKey(s.chars().take(128).collect())
+        IdempotencyKey::below(&self.0, step)
     }
+
+    fn below(base: &str, step: &str) -> Self {
+        let mut key = format!("{base}/");
+        for b in step.bytes() {
+            if b.is_ascii_graphic() && b != b'%' && b != b'/' {
+                key.push(char::from(b));
+            } else {
+                key.push_str(&format!("%{b:02X}"));
+            }
+        }
+        if key.len() > 128 {
+            let tail = format!("%#{:032x}", fnv1a(key.as_bytes()));
+            let mut cut = 128 - tail.len();
+            // Not inside an escape. All of the key is ASCII.
+            while key.as_bytes()[cut.saturating_sub(2)..cut].contains(&b'%') {
+                cut -= 1;
+            }
+            key.truncate(cut);
+            key.push_str(&tail);
+        }
+        IdempotencyKey(key)
+    }
+}
+
+/// FNV-1a, 128 bit: the same on every machine and in every release, as
+/// a derived key must be.
+fn fnv1a(bytes: &[u8]) -> u128 {
+    let offset = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d_u128;
+    bytes.iter().fold(offset, |hash, &b| {
+        (hash ^ u128::from(b)).wrapping_mul(0x0100_0000_0000_0000_0000_013b)
+    })
 }
 
 impl TryFrom<String> for IdempotencyKey {
@@ -268,7 +302,7 @@ impl Context {
             actor,
             cause: Cause::Event(to.id),
             run: to.run,
-            key: IdempotencyKey(format!("{}/{step}", to.id)),
+            key: IdempotencyKey::below(&to.id.to_string(), step),
         }
     }
 
@@ -294,7 +328,7 @@ impl Context {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "Tool", into = "Tool")]
 pub struct OperationSpec {
-    /// `<family>.<slot>.<verb>`.
+    /// `<family>.<slot or noun>.<verb>`.
     pub name: String,
     pub summary: String,
     pub effect: Effect,

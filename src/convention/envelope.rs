@@ -25,7 +25,7 @@
 //! | `causationid` | the `id` of the event this one reacted to |
 //! | `origin` | instead of `causationid`: the outside stimulus, `<system>/<kind>/<value>` |
 //! | `correlationid` | the process run: the same value on every event of one run |
-//! | `actor` | `person/<uuid>`, `agent/<uuid of the person>/<agent name>`, `rule/<family>.<slot>.<rule>` or `outside/<system>/<kind>/<value>` |
+//! | `actor` | `person/<uuid>`, `agent/<uuid of the person>/<agent name>`, `rule/<family>.<slot or noun>.<rule>` or `outside/<system>/<kind>/<value>` |
 //! | `contract` | the major version of the emitting family's contract (integer) |
 //!
 //! The names `causationid` and `correlationid` follow the usage of event
@@ -76,13 +76,14 @@ pub fn check_kind(kind: &str) -> Result<()> {
     }
 }
 
-/// Checks `<family>.<slot>.<verb>`: an operation or a rule.
+/// Checks `<family>.<slot or noun>.<verb>`: an operation or a rule. A family whose root has no slots names the noun
+/// (`cgs.order.submit`).
 pub fn check_operation(name: &str) -> Result<()> {
     let parts: Vec<&str> = name.split('.').collect();
     match parts.as_slice() {
-        [f, s, verb] if is_family(f) && is_slot(s) && word(verb, 1, 48) => Ok(()),
+        [f, s, verb] if is_family(f) && word(s, 1, 32) && word(verb, 1, 48) => Ok(()),
         _ => Err(Refusal::invalid(format!(
-            "operation {name:?}: <family>.<slot>.<verb>"
+            "operation {name:?}: <family>.<slot or noun>.<verb>"
         ))),
     }
 }
@@ -150,7 +151,7 @@ pub enum Actor {
     /// An agent acting for a person, within a grant.
     Agent { name: String, for_person: PersonId },
     /// A rule of a slot (a timer, a reaction to an event):
-    /// `<family>.<slot>.<rule>`.
+    /// `<family>.<slot or noun>.<rule>`.
     Rule(String),
     /// Someone outside, known only to a product (a guest on a web page).
     Outside(External),

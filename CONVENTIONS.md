@@ -52,7 +52,7 @@ was written.
 | `causationid` | String (a UUID) | the `id` of the event this one reacted to |
 | `origin` | String `<system>/<kind>/<value>` | instead of `causationid`: an outside stimulus (a web request, a product's webhook, a stranger's mail). Exactly one of the two is present |
 | `correlationid` | String (a UUID) | the run of a process: the same on every event the run causes |
-| `actor` | String | `person/<uuid>`, `agent/<uuid of the person>/<agent name>`, `rule/<family>.<slot>.<rule>`, `outside/<system>/<kind>/<value>` |
+| `actor` | String | `person/<uuid>`, `agent/<uuid of the person>/<agent name>`, `rule/<family>.<slot or noun>.<rule>`, `outside/<system>/<kind>/<value>` |
 | `contract` | Integer | the major version of the emitting family's contract |
 
 Rules: `data` is a JSON object of ids and state, never other people's
@@ -63,7 +63,7 @@ authorised operation. A receiver handles each `id` once.
 
 | Rule | Form |
 |---|---|
-| Operation names | `<family>.<slot>.<verb>`, for example `cal.b.book` |
+| Operation names | `<family>.<slot>.<verb>`, for example `cal.b.book`; a family whose root has no slots names the noun, `cgs.order.submit` |
 | Effect classes | `read` < `propose` < `act` < `send-outside` < `spend`; MCP annotations follow from them (`readOnlyHint` = read, `openWorldHint` = send-outside or spend) |
 | Acting for a person | a caller acts for a person within a grant (`for`, `effects`, optional `operations`, optional `until`); an agent's actor is `agent/<person>/<name>` |
 | Refusal | one shape, RFC 9457, codes `not_allowed`, `needs_approval`, `invalid`, `not_found`, `conflict`, `unavailable` |
