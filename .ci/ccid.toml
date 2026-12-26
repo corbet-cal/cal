@@ -1,5 +1,5 @@
 schema = 1
-project = "call"
+project = "cal"
 
 [render]
 render_schema = 3
