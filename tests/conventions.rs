@@ -7,7 +7,8 @@ use cal::convention::agent::{Manifest, Refusal};
 use cal::convention::envelope::Envelope;
 use cal::convention::id::AnyId;
 use cal::convention::party::Party;
-use cal::convention::time::{Instant, ZonedTime};
+use cal::convention::time::{Date, Instant, ZonedTime};
+use cal::time::LocalTime;
 use serde_json::Value;
 
 fn load(name: &str) -> Value {
@@ -53,6 +54,35 @@ fn instants() {
     }
     for v in list(&f, "invalid") {
         assert!(Instant::parse(&s(v, "text")).is_err(), "{v}");
+    }
+}
+
+/// A character of several bytes at any place is refused or accepted, but never ends the program.
+#[test]
+fn a_wide_character_anywhere_never_panics() {
+    let instant = "2026-12-21T08:00:00.123+01:00";
+    assert!(Instant::parse("2026-12-21T08:00:\u{20ac}0Z").is_err());
+    let texts = [
+        instant,
+        "2026-12-21T08:00:00Z",
+        "2026-12-21T08:00:00Z[Europe/Zurich]",
+        "2026-12-21",
+        "08:00",
+        "0190f3a0-0000-7000-8000-000000000001",
+        "mailto:a@example.org",
+        "tel:+41440000000",
+    ];
+    for text in texts {
+        for wide in ["\u{e4}", "\u{20ac}", "\u{1f600}"] {
+            for from in 0..=text.len() {
+                // put in between, and in place of as many bytes as it has, so the length stays
+                for to in [from, (from + wide.len()).min(text.len())] {
+                    let t = format!("{}{wide}{}", &text[..from], &text[to..]);
+                    let _ = (Instant::parse(&t), ZonedTime::parse(&t), AnyId::parse(&t));
+                    let _ = (Date::parse(&t), Address::parse(&t), LocalTime::try_from(t));
+                }
+            }
+        }
     }
 }
 

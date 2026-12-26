@@ -31,6 +31,10 @@
   ],
   "invalid": [
     {
+      "text": "2027-01-04T09:00:€0Z",
+      "why": "not ASCII: a reader that cuts the text at byte positions must not fail on it"
+    },
+    {
       "text": "2027-01-04T09:00:00.0001Z",
       "why": "finer than milliseconds"
     },

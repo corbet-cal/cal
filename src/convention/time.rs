@@ -49,7 +49,8 @@ impl Instant {
             ))
         };
         let b = text.as_bytes();
-        if b.len() < 20 || b[10] != b'T' || b[13] != b':' || b[16] != b':' {
+        // ASCII only: below, the text is cut at byte positions.
+        if !text.is_ascii() || b.len() < 20 || b[10] != b'T' || b[13] != b':' || b[16] != b':' {
             return Err(bad());
         }
         let date = Date::parse(&text[..10]).map_err(|_| bad())?;
