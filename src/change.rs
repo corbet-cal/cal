@@ -7,8 +7,8 @@
 //! a guest's address reads the booking through an authorised operation.
 //! A receiver ignores members and types it does not know.
 
-use crate::convention::agent::Context;
-use crate::convention::envelope::{Actor, Envelope, EnvelopeId, Source};
+use crate::convention::agent::{Context, Refusal};
+use crate::convention::envelope::{Actor, Envelope, EnvelopeId, Source, check_operation};
 use crate::convention::external::External;
 use crate::convention::id::AnyId;
 use crate::convention::reference::Reference;
@@ -338,6 +338,20 @@ impl Change {
         self.envelope_with(cx.actor.clone(), cx.cause.clone(), cx.run, at, adapter)
     }
 
+    fn check(&self) -> crate::Result<()> {
+        match self {
+            Change::EventUpdated { changed, .. }
+                if changed.iter().any(|n| !EVENT_MEMBERS.contains(&n.as_str())) =>
+            {
+                Err(Refusal::invalid("changed: event member names only"))
+            }
+            Change::ReminderDue {
+                rule: Some(rule), ..
+            } => check_operation(rule),
+            _ => Ok(()),
+        }
+    }
+
     pub fn envelope_with(
         &self,
         actor: Actor,
@@ -346,6 +360,7 @@ impl Change {
         at: Instant,
         adapter: Option<&str>,
     ) -> crate::Result<Envelope> {
+        self.check()?;
         let e = Envelope {
             id: EnvelopeId::mint()?,
             at,
@@ -362,6 +377,27 @@ impl Change {
         Ok(e)
     }
 }
+
+const EVENT_MEMBERS: [&str; 18] = [
+    "id",
+    "calendar",
+    "uid",
+    "sequence",
+    "title",
+    "utcStart",
+    "utcEnd",
+    "start",
+    "showWithoutTime",
+    "duration",
+    "timeZone",
+    "location",
+    "description",
+    "status",
+    "freeBusyStatus",
+    "organizer",
+    "participants",
+    "recurrenceRules",
+];
 
 fn event_state(e: &CalendarEvent) -> serde_json::Value {
     serde_json::json!({

@@ -272,12 +272,14 @@ impl Inner {
             };
             for w in windows {
                 let base = day * DAY - off;
-                let s = Instant::from_unix_ms(base + i64::from(w.from.minutes()) * 60_000);
-                let e = Instant::from_unix_ms(base + i64::from(w.to.minutes()) * 60_000);
-                if let (Ok(s), Ok(e)) = (s, e)
-                    && let Ok(span) = Span::new(s, e)
-                {
-                    out.push(span);
+                let start_ms =
+                    (base + i64::from(w.from.minutes()) * 60_000).max(window.start().unix_ms());
+                let end_ms =
+                    (base + i64::from(w.to.minutes()) * 60_000).min(window.end().unix_ms());
+                if start_ms < end_ms {
+                    let s = Instant::from_unix_ms(start_ms)?;
+                    let e = Instant::from_unix_ms(end_ms)?;
+                    out.push(Span::new(s, e)?);
                 }
             }
         }
@@ -554,8 +556,10 @@ impl<P: PlaceProvider, M: MailSend> Memory<P, M> {
                 Trigger::BeforeStart(m) => match i.events.get(&p.reminder.event) {
                     Some(e) => {
                         let start = i.event_span(e).start();
-                        // Before year 0000 there is nothing to wait for.
-                        start.plus_minutes(-i64::from(m)).unwrap_or(start)
+                        // Before year 0000 it is due at the earliest instant.
+                        start.plus_minutes(-i64::from(m)).unwrap_or_else(|_| {
+                            Instant::from_unix_ms(crate::time::FIRST_MS).expect("earliest instant")
+                        })
                     }
                     None => continue,
                 },
@@ -567,9 +571,10 @@ impl<P: PlaceProvider, M: MailSend> Memory<P, M> {
         due.sort();
         let mut out = Vec::new();
         for (at, id) in due {
-            let p = i.reminders.get_mut(&id).expect("listed");
-            p.fired = true;
-            let (cause, run, r) = (p.cause.clone(), p.run, p.reminder.clone());
+            let (cause, run, r) = {
+                let p = i.reminders.get(&id).expect("listed");
+                (p.cause.clone(), p.run, p.reminder.clone())
+            };
             let e = Change::ReminderDue {
                 reminder: id,
                 event: r.event,
@@ -578,6 +583,7 @@ impl<P: PlaceProvider, M: MailSend> Memory<P, M> {
                 about: r.about,
             }
             .envelope_with(Actor::rule("cal.n.remind"), cause, run, now, ADAPTER)?;
+            i.reminders.get_mut(&id).expect("listed").fired = true;
             i.journal.push(e.clone());
             out.push(e);
         }
@@ -662,7 +668,7 @@ impl<P: PlaceProvider, M: MailSend> Memory<P, M> {
                 .cloned()
                 .ok_or_else(|| Refusal::invalid(format!("input lacks {k}")))
         };
-        let bad = |e: serde_json::Error| Refusal::invalid(format!("input: {e}"));
+        let bad = |e: serde_json::Error| Refusal::from_json(&e);
         match op {
             "cal.f.find_time" => {
                 let people: Vec<PersonId> =
@@ -1549,6 +1555,9 @@ impl<P: PlaceProvider, M: MailSend> Keys for Memory<P, M> {
 impl<P: PlaceProvider, M: MailSend> Reminders for Memory<P, M> {
     async fn add_reminder(&self, cx: &Context, new: NewReminder) -> Result<Reminder> {
         new.check()?;
+        if let Cause::Outside(e) = &cx.cause {
+            e.check()?;
+        }
         let mut i = self.lock();
         if let Some(r) = i.replay("cal.n.add_reminder", cx, &new)? {
             return Ok(r);
@@ -1890,15 +1899,21 @@ impl<P: PlaceProvider, M: MailSend> Agent for Memory<P, M> {
     }
 
     async fn decide(&self, cx: &Context, approval: &ApprovalId, give: bool) -> Result<Value> {
+        let Actor::Person(person) = cx.actor else {
+            return Err(Refusal::not_allowed(
+                "only the person the approval names decides it",
+            ));
+        };
+        let op = format!("cal.a.decide/{person}");
         let (a, decided) = {
             let mut i = self.lock();
-            if let Some(v) = i.replay("cal.a.decide", cx, &(approval, give))? {
+            if let Some(v) = i.replay(&op, cx, &(approval, give))? {
                 return Ok(v);
             }
             let Some(a) = i.approvals.get(approval).cloned() else {
                 return nf("approval", approval);
             };
-            if cx.actor != Actor::Person(a.for_person) {
+            if person != a.for_person {
                 return Err(Refusal::not_allowed(
                     "only the person the approval names decides it",
                 ));
@@ -1924,8 +1939,7 @@ impl<P: PlaceProvider, M: MailSend> Agent for Memory<P, M> {
         } else {
             Value::Null
         };
-        self.lock()
-            .remember("cal.a.decide", cx, &(approval, give), &out);
+        self.lock().remember(&op, cx, &(approval, give), &out);
         Ok(out)
     }
 }

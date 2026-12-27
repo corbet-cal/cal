@@ -29,7 +29,14 @@ struct SpanWire {
 impl TryFrom<SpanWire> for Span {
     type Error = Refusal;
     fn try_from(w: SpanWire) -> Result<Span> {
-        Span::new(w.start, w.end)
+        if w.start <= w.end {
+            Ok(Span {
+                start: w.start,
+                end: w.end,
+            })
+        } else {
+            Err(Refusal::invalid("a span must not end before it starts"))
+        }
     }
 }
 
@@ -63,10 +70,15 @@ impl Span {
         self.end.unix_ms() - self.start.unix_ms()
     }
     /// Whether the two share time. A point overlaps a span it lies in,
-    /// its start included.
+    /// its start included, and the maximum instant at the end of a span
+    /// ending there.
     pub fn overlaps(self, other: Span) -> bool {
         let holds = |span: Span, point: Span| {
-            point.is_point() && span.start <= point.start && point.start < span.end
+            point.is_point()
+                && !span.is_point()
+                && span.start <= point.start
+                && (point.start < span.end
+                    || (point.start.unix_ms() == LAST_MS && span.end.unix_ms() == LAST_MS))
         };
         (self.start < other.end && other.start < self.end)
             || holds(self, other)
@@ -77,10 +89,13 @@ impl Span {
     }
 }
 
+// 0000-01-01T00:00:00.000Z and 9999-12-31T23:59:59.999Z.
+pub(crate) const FIRST_MS: i64 = -62_167_219_200_000;
+const LAST_MS: i64 = 253_402_300_799_999;
+
 fn clamped(ms: i64) -> Instant {
-    // 0000-01-01T00:00:00.000Z and 9999-12-31T23:59:59.999Z.
-    let ms = ms.clamp(-62_167_219_200_000, 253_402_300_799_999);
-    Instant::from_unix_ms(ms).expect("clamped to the years an instant holds")
+    Instant::from_unix_ms(ms.clamp(FIRST_MS, LAST_MS))
+        .expect("clamped to the years an instant holds")
 }
 
 /// Merges spans into a sorted list without overlaps or touching neighbours.
