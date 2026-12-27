@@ -10,7 +10,8 @@ use crate::convention::agent::Refusal;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
-/// A stretch of time `[start, end)`. Invariant: `start < end`.
+/// A stretch of time `[start, end)`. Invariant: `start < end`, except for
+/// the span of a point in time ([`When::span`]), where `start == end`.
 /// JSON: `{"start": <instant>, "end": <instant>}`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "SpanWire")]
@@ -40,6 +41,18 @@ impl Span {
             Err(Refusal::invalid("a span must end after it starts"))
         }
     }
+    /// `start + ms`, at most the last instant of year 9999; `ms` is not
+    /// negative.
+    pub(crate) fn lasting(start: Instant, ms: i64) -> Span {
+        Span {
+            start,
+            end: clamped(start.unix_ms().saturating_add(ms)),
+        }
+    }
+    /// A point in time: it takes no time and makes nobody busy.
+    pub fn is_point(self) -> bool {
+        self.start == self.end
+    }
     pub fn start(self) -> Instant {
         self.start
     }
@@ -49,16 +62,31 @@ impl Span {
     pub fn ms(self) -> i64 {
         self.end.unix_ms() - self.start.unix_ms()
     }
+    /// Whether the two share time. A point overlaps a span it lies in,
+    /// its start included.
     pub fn overlaps(self, other: Span) -> bool {
-        self.start < other.end && other.start < self.end
+        let holds = |span: Span, point: Span| {
+            point.is_point() && span.start <= point.start && point.start < span.end
+        };
+        (self.start < other.end && other.start < self.end)
+            || holds(self, other)
+            || holds(other, self)
     }
     pub fn contains(self, other: Span) -> bool {
         self.start <= other.start && other.end <= self.end
     }
 }
 
+fn clamped(ms: i64) -> Instant {
+    // 0000-01-01T00:00:00.000Z and 9999-12-31T23:59:59.999Z.
+    let ms = ms.clamp(-62_167_219_200_000, 253_402_300_799_999);
+    Instant::from_unix_ms(ms).expect("clamped to the years an instant holds")
+}
+
 /// Merges spans into a sorted list without overlaps or touching neighbours.
+/// Points are left out: they take no time.
 pub fn merge(mut spans: Vec<Span>) -> Vec<Span> {
+    spans.retain(|s| !s.is_point());
     spans.sort();
     let mut out: Vec<Span> = Vec::with_capacity(spans.len());
     for s in spans {
@@ -164,7 +192,8 @@ impl TryFrom<String> for LocalTime {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "WhenWire", into = "WhenWire")]
 pub enum When {
-    /// A timed event. Invariant: `end > start`.
+    /// A timed event. Invariant: `end >= start`; equal is a point in time
+    /// (a deadline, a moment something is due), which makes nobody busy.
     Timed {
         start: Instant,
         end: Instant,
@@ -253,18 +282,19 @@ impl TryFrom<WhenWire> for When {
 
 impl When {
     pub fn timed(start: Instant, end: Instant, zone: Zone) -> Result<Self> {
-        if end > start {
+        if end >= start {
             Ok(When::Timed { start, end, zone })
         } else {
-            Err(Refusal::invalid("an event must end after it starts"))
+            Err(Refusal::invalid("an event must not end before it starts"))
         }
     }
     pub fn all_day(first: Date, days: u32, zone: Zone) -> Result<Self> {
-        if days >= 1 {
-            Ok(When::AllDay { first, days, zone })
-        } else {
-            Err(Refusal::invalid("an all-day event lasts at least one day"))
+        if days < 1 {
+            return Err(Refusal::invalid("an all-day event lasts at least one day"));
         }
+        // The last day must be a date that can be written.
+        Date::from_days_since_epoch(first.days_since_epoch() + i64::from(days) - 1)?;
+        Ok(When::AllDay { first, days, zone })
     }
 
     pub fn zone(&self) -> &Zone {
@@ -274,7 +304,8 @@ impl When {
     }
 
     /// The span as instants; whole days are read with the zone's offset at
-    /// that time, `offset_ms` east of UTC (from slot `z`).
+    /// that time, `offset_ms` east of UTC (from slot `z`). A point in time
+    /// gives an empty span ([`Span::is_point`]).
     pub fn span(&self, offset_ms: i64) -> Span {
         match self {
             When::Timed { start, end, .. } => Span {
@@ -283,9 +314,10 @@ impl When {
             },
             When::AllDay { first, days, .. } => {
                 let s = first.days_since_epoch() * 86_400_000 - offset_ms;
+                // An offset can reach past the first or last year.
                 Span {
-                    start: Instant::from_unix_ms(s),
-                    end: Instant::from_unix_ms(s + i64::from(*days) * 86_400_000),
+                    start: clamped(s),
+                    end: clamped(s + i64::from(*days) * 86_400_000),
                 }
             }
         }

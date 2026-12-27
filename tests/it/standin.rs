@@ -3,6 +3,7 @@
 use cal::contract::{self, Seed, block_on, cx};
 use cal::convention::party::Party;
 use cal::memory::{DeclaredCalendars, Memory};
+use cal::noun::Owner;
 use cal::noun::{Lengths, Place, WeeklyWindow, WorkingHours};
 use cal::slots::f::Availability;
 use cal::store::CalendarStore;
@@ -169,11 +170,12 @@ fn slots_have_promises() {
 fn civil_dates_round_trip() {
     let d = Date::new(2027, 1, 4).unwrap();
     assert_eq!(Weekday::of(d), Weekday::Mo);
-    assert_eq!(Date::from_days_since_epoch(d.days_since_epoch()), d);
+    assert_eq!(Date::from_days_since_epoch(d.days_since_epoch()), Ok(d));
     assert!(Date::new(2027, 2, 29).is_err());
     assert!(Date::new(2028, 2, 29).is_ok());
     for days in [-700_000, -1, 0, 59, 365, 11_016, 2_932_896] {
-        assert_eq!(Date::from_days_since_epoch(days).days_since_epoch(), days);
+        let date = Date::from_days_since_epoch(days).expect("in range");
+        assert_eq!(date.days_since_epoch(), days);
     }
     assert!(LocalTime::new(24, 0).is_ok());
     assert!(LocalTime::new(24, 1).is_err());
@@ -230,4 +232,57 @@ fn calendar_event_json_uses_jscalendar_names() {
     }
     let back: cal::noun::CalendarEvent = serde_json::from_value(v).unwrap();
     assert_eq!(back, e);
+}
+
+/// The wall-clock form is the calendar's own; the convention's forms are
+/// tried the same way in `conventions.rs`.
+#[test]
+fn a_wide_character_in_a_time_of_day_never_panics() {
+    for wide in ["\u{e4}", "\u{20ac}", "\u{1f600}"] {
+        for from in 0..=5 {
+            for to in [from, (from + wide.len()).min(5)] {
+                let t = format!("{}{wide}{}", &"08:00"[..from], &"08:00"[to..]);
+                let _ = LocalTime::try_from(t);
+            }
+        }
+    }
+}
+
+#[test]
+fn an_owner_is_read_in_the_old_and_the_new_form() {
+    let person = cal::id::PersonId::mint().unwrap();
+    let mailbox = cal::id::MailboxId::mint().unwrap();
+    let read = serde_json::from_value::<Owner>;
+    let tagged = serde_json::json!({ "person": person });
+    assert_eq!(read(tagged.clone()).unwrap(), Owner::Person(person));
+    assert_eq!(
+        read(serde_json::json!(person)).unwrap(),
+        Owner::Person(person)
+    );
+    assert_eq!(serde_json::to_value(Owner::Person(person)).unwrap(), tagged);
+    let later = serde_json::json!({ "mailbox": mailbox, "later": 1 });
+    assert_eq!(read(later).unwrap(), Owner::Mailbox(mailbox));
+    for wrong in [
+        serde_json::json!({ "person": person, "mailbox": mailbox }),
+        serde_json::json!({ "later": person }),
+    ] {
+        assert!(read(wrong.clone()).is_err(), "{wrong}");
+    }
+}
+
+#[test]
+fn the_ends_of_the_years_are_refused_or_cut_not_panics() {
+    use cal::time::When;
+    let last = Date::new(9999, 12, 31).unwrap();
+    assert!(When::all_day(last, 2, Zone::utc()).is_err());
+    assert!(When::all_day(last, u32::MAX, Zone::utc()).is_err());
+    let span = When::all_day(last, 1, Zone::utc())
+        .unwrap()
+        .span(-3_600_000);
+    assert!(span.start() < span.end());
+    let first = Date::new(0, 1, 1).unwrap();
+    let span = When::all_day(first, 1, Zone::utc())
+        .unwrap()
+        .span(3_600_000);
+    assert!(span.start() < span.end());
 }

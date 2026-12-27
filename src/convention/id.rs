@@ -1,7 +1,7 @@
 //! Our ids: UUIDs per RFC 9562.
 //!
-//! The owner's ruling (`CONVENTIONS.md`): every id we mint is a version 7 UUID (48 bits of Unix time
-//! in milliseconds, then random bits), written in the RFC 9562 text form,
+//! Every id we mint is a version 7 UUID (`CONVENTIONS.md`: 48 bits of Unix
+//! time in milliseconds, then random bits, so new ids sort by creation), written in the RFC 9562 text form,
 //! 36 lowercase characters `xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`. Input is
 //! read case-insensitively and printed lowercase. Any RFC 9562 UUID (variant
 //! `10`, versions 1 to 8) is accepted from another family; the nil and the
@@ -15,7 +15,7 @@
 //! A product's id is never one of ours: it is an
 //! [`External`](super::external::External).
 //!
-//! The form sits behind [`AnyId`]: a later ruling changes its `mint`,
+//! The form sits behind [`AnyId`]: another form would change its `mint`,
 //! `parse` and `Display` and nothing else.
 
 use super::Result;
@@ -53,7 +53,7 @@ impl AnyId {
     pub fn parse(text: &str) -> Result<Self> {
         let bad = |why: &str| {
             Refusal::invalid(format!(
-                "id {text:?}: {why}; an RFC 9562 UUID, 8-4-4-4-12 hex digits"
+                "id: {why}; an RFC 9562 UUID, 8-4-4-4-12 hex digits"
             ))
         };
         let b = text.as_bytes();

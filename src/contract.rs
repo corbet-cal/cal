@@ -12,7 +12,9 @@ use crate::Code;
 use crate::convention::agent::{Context, Effect, Grant, IdempotencyKey};
 use crate::convention::envelope::{Actor, Cause, Envelope};
 use crate::convention::external::External;
+use crate::convention::id::AnyId;
 use crate::convention::party::Party;
+use crate::convention::reference::Reference;
 use crate::id::*;
 use crate::noun::*;
 use crate::slots::a::Agent;
@@ -96,7 +98,7 @@ pub fn cx(key: &str) -> Context {
 /// Monday 2027-01-04 at `h:m` UTC, plus `day` days.
 pub fn at(day: i64, h: i64, m: i64) -> Instant {
     let monday = Date::new(2027, 1, 4).expect("date").days_since_epoch();
-    Instant::from_unix_ms(((monday + day) * 1440 + h * 60 + m) * 60_000)
+    Instant::from_unix_ms(((monday + day) * 1440 + h * 60 + m) * 60_000).expect("test instant")
 }
 
 fn span(a: Instant, b: Instant) -> Span {
@@ -238,6 +240,16 @@ pub async fn store<S: CalendarStore + Seed>(s: &S) {
             "the store emits {want} once"
         );
     }
+    let updated = s
+        .emitted()
+        .into_iter()
+        .find(|e| e.kind == "cal.calendar_event.updated")
+        .expect("emitted");
+    assert_eq!(
+        updated.data["changed"],
+        serde_json::json!(["title"]),
+        "an update names what changed"
+    );
 }
 
 /// Free/busy (`f`).
@@ -273,6 +285,26 @@ pub async fn availability<S: Availability + CalendarStore + Seed>(s: &S) {
     s.create_event(&cx("f6"), &cal.id, off)
         .await
         .expect("cancelled event");
+    let due = s
+        .create_event(
+            &cx("f7"),
+            &cal.id,
+            NewEvent::simple("due", timed(at(0, 16, 0), at(0, 16, 0))),
+        )
+        .await
+        .expect("a point in time");
+    let from_it = s
+        .events(&cal.id, span(at(0, 16, 0), at(0, 16, 30)))
+        .await
+        .expect("window");
+    assert_eq!(from_it, vec![due], "a point is in the window it starts");
+    assert!(
+        s.events(&cal.id, span(at(0, 15, 30), at(0, 16, 0)))
+            .await
+            .expect("window")
+            .is_empty(),
+        "and not in the one that ends there"
+    );
 
     let day = span(at(0, 0, 0), at(1, 0, 0));
     let fb = s.free_busy(&p, day).await.expect("free busy");
@@ -1047,7 +1079,9 @@ pub async fn reminders<S: Reminders + CalendarStore + Seed>(s: &S) {
     let new = NewReminder {
         event: e.id,
         trigger: Trigger::BeforeStart(15),
-        to: Party::Person(p),
+        to: Some(Party::Person(p)),
+        rule: None,
+        about: None,
     };
     let r = s.add_reminder(&cx("n2"), new.clone()).await.expect("add");
     let gone = s
@@ -1069,6 +1103,34 @@ pub async fn reminders<S: Reminders + CalendarStore + Seed>(s: &S) {
     assert!(
         s.advance_to(at(0, 12, 0)).is_empty(),
         "each reminder fires once"
+    );
+
+    let about = Reference::new("cso", "post", AnyId::mint().expect("mint")).expect("reference");
+    let to_rule = NewReminder {
+        event: e.id,
+        trigger: Trigger::At(at(0, 12, 0)),
+        to: None,
+        rule: Some("cso.post.publish".into()),
+        about: Some(about.clone()),
+    };
+    let mut both = to_rule.clone();
+    both.to = Some(Party::Person(p));
+    let mut neither = to_rule.clone();
+    neither.rule = None;
+    let mut misnamed = to_rule.clone();
+    misnamed.rule = Some("publish".into());
+    for (key, wrong) in [("n6", both), ("n7", neither), ("n8", misnamed)] {
+        assert_eq!(code(s.add_reminder(&cx(key), wrong).await), Code::Invalid);
+    }
+    let r = s.add_reminder(&cx("n9"), to_rule).await.expect("add");
+    assert_eq!(r.to, None);
+    let due = s.advance_to(at(0, 12, 0));
+    assert_eq!(due.len(), 1);
+    assert_eq!(due[0].data["rule"], "cso.post.publish");
+    assert_eq!(
+        due[0].data["about"],
+        serde_json::to_value(&about).expect("json"),
+        "what it is about comes back"
     );
 }
 

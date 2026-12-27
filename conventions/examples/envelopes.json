@@ -78,6 +78,23 @@
         "booking": "01936d2a-3c4f-7a1b-9c2d-4e5f60718293",
         "status": "confirmed"
       }
+    },
+    {
+      "specversion": "1.0",
+      "id": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b",
+      "source": "/cal/b/standin",
+      "type": "cal.booking.confirmed",
+      "subject": "01936d2a-3c4f-7a1b-9c2d-4e5f60718293",
+      "time": "2027-01-04T09:00:00.000Z",
+      "datacontenttype": "application/json",
+      "causationid": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c",
+      "correlationid": "f47ac10b-58cc-4372-a567-0e02b2c3d479",
+      "actor": "service/later",
+      "contract": 0,
+      "data": {
+        "booking": "01936d2a-3c4f-7a1b-9c2d-4e5f60718293",
+        "status": "confirmed"
+      }
     }
   ],
   "invalid": [
@@ -311,6 +328,26 @@
         "subject": "01936d2a-3c4f-7a1b-9c2d-4e5f60718293",
         "time": "2027-01-04T09:00:00.000Z",
         "datacontenttype": "text/plain",
+        "causationid": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c",
+        "correlationid": "f47ac10b-58cc-4372-a567-0e02b2c3d479",
+        "actor": "rule/cal.b.paid",
+        "contract": 0,
+        "data": {
+          "booking": "01936d2a-3c4f-7a1b-9c2d-4e5f60718293",
+          "status": "confirmed"
+        }
+      }
+    },
+    {
+      "why": "a blank in the adapter name",
+      "event": {
+        "specversion": "1.0",
+        "id": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b",
+        "source": "/cal/b/stand in",
+        "type": "cal.booking.confirmed",
+        "subject": "01936d2a-3c4f-7a1b-9c2d-4e5f60718293",
+        "time": "2027-01-04T09:00:00.000Z",
+        "datacontenttype": "application/json",
         "causationid": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c",
         "correlationid": "f47ac10b-58cc-4372-a567-0e02b2c3d479",
         "actor": "rule/cal.b.paid",

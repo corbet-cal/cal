@@ -28,6 +28,16 @@
       "title": "Not found",
       "status": 404,
       "detail": "booking 01936d2a-3c4f-7a1b-9c2d-4e5f60718293"
+    },
+    {
+      "type": "about:blank",
+      "title": "Bad",
+      "status": 400,
+      "detail": "x"
+    },
+    {
+      "type": "/problems/later",
+      "status": 418
     }
   ],
   "invalid": [
@@ -55,15 +65,6 @@
       "problem": {
         "type": "/problems/conflict",
         "title": "Conflict",
-        "status": 400,
-        "detail": "x"
-      }
-    },
-    {
-      "why": "unknown type",
-      "problem": {
-        "type": "about:blank",
-        "title": "Bad",
         "status": 400,
         "detail": "x"
       }

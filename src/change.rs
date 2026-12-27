@@ -5,15 +5,18 @@
 //! Types are `cal.<noun>.<past verb>`. Payloads carry ids and state only:
 //! no names, addresses or free text of other people. A receiver that needs
 //! a guest's address reads the booking through an authorised operation.
+//! A receiver ignores members and types it does not know.
 
 use crate::convention::agent::Context;
 use crate::convention::envelope::{Actor, Envelope, EnvelopeId, Source};
 use crate::convention::external::External;
 use crate::convention::id::AnyId;
+use crate::convention::reference::Reference;
 use crate::id::*;
 use crate::noun::{Access, Booking, BookingStatus, CalendarEvent, Method, Offer};
 use crate::time::{Instant, Span};
 use serde::Serialize;
+use std::collections::BTreeSet;
 
 /// The state of a booking as events carry it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -67,7 +70,12 @@ impl BookingState {
 pub enum Change {
     // l, the calendar store
     EventCreated(CalendarEvent),
-    EventUpdated(CalendarEvent),
+    /// `changed` names the members of the event's JSON that differ, never
+    /// their values.
+    EventUpdated {
+        event: CalendarEvent,
+        changed: Vec<String>,
+    },
     EventDeleted {
         event: CalendarEventId,
         calendar: CalendarId,
@@ -104,6 +112,9 @@ pub enum Change {
         reminder: ReminderId,
         event: CalendarEventId,
         at: Instant,
+        /// The rule it is for, when it is for no party.
+        rule: Option<String>,
+        about: Option<Reference>,
     },
     // g: one run of the declared links of one owner
     SyncRan {
@@ -138,11 +149,31 @@ pub enum Change {
 }
 
 impl Change {
+    /// The update of `before` to `after`. The sequence, which every update
+    /// raises, is not listed.
+    pub fn updated(before: &CalendarEvent, after: CalendarEvent) -> Self {
+        let members = |e: &CalendarEvent| match serde_json::to_value(e) {
+            Ok(serde_json::Value::Object(m)) => m,
+            _ => unreachable!("an event is a JSON object"),
+        };
+        let (old, new) = (members(before), members(&after));
+        let names: BTreeSet<&String> = old.keys().chain(new.keys()).collect();
+        let changed = names
+            .into_iter()
+            .filter(|n| n.as_str() != "sequence" && old.get(*n) != new.get(*n))
+            .cloned()
+            .collect();
+        Change::EventUpdated {
+            event: after,
+            changed,
+        }
+    }
+
     /// The CloudEvents `type`.
     pub fn kind(&self) -> &'static str {
         match self {
             Change::EventCreated(_) => "cal.calendar_event.created",
-            Change::EventUpdated(_) => "cal.calendar_event.updated",
+            Change::EventUpdated { .. } => "cal.calendar_event.updated",
             Change::EventDeleted { .. } => "cal.calendar_event.deleted",
             Change::OfferCreated(_) => "cal.offer.created",
             Change::BookingRequested(_) => "cal.booking.requested",
@@ -167,7 +198,7 @@ impl Change {
     pub fn slot(&self) -> char {
         match self {
             Change::EventCreated(_)
-            | Change::EventUpdated(_)
+            | Change::EventUpdated { .. }
             | Change::EventDeleted { .. }
             | Change::PersonalErased { .. } => 'l',
             Change::OfferCreated(_)
@@ -188,7 +219,7 @@ impl Change {
     /// The noun the event is about.
     pub fn subject(&self) -> AnyId {
         match self {
-            Change::EventCreated(e) | Change::EventUpdated(e) => e.id.any(),
+            Change::EventCreated(e) | Change::EventUpdated { event: e, .. } => e.id.any(),
             Change::EventDeleted { event, .. } => event.any(),
             Change::OfferCreated(o) => o.id.any(),
             Change::BookingRequested(s)
@@ -212,10 +243,12 @@ impl Change {
     pub fn data(&self) -> serde_json::Value {
         use serde_json::json;
         match self {
-            Change::EventCreated(e) | Change::EventUpdated(e) => json!({
-                "event": e.id, "calendar": e.calendar, "sequence": e.sequence,
-                "status": e.status, "freeBusyStatus": e.free_busy_status,
-            }),
+            Change::EventCreated(e) => event_state(e),
+            Change::EventUpdated { event, changed } => {
+                let mut v = event_state(event);
+                v["changed"] = json!(changed);
+                v
+            }
             Change::EventDeleted { event, calendar } => {
                 json!({ "event": event, "calendar": calendar })
             }
@@ -254,8 +287,17 @@ impl Change {
                 reminder,
                 event,
                 at,
+                rule,
+                about,
             } => {
-                json!({ "reminder": reminder, "event": event, "at": at })
+                let mut v = json!({ "reminder": reminder, "event": event, "at": at });
+                if let Some(rule) = rule {
+                    v["rule"] = json!(rule);
+                }
+                if let Some(about) = about {
+                    v["about"] = json!(about);
+                }
+                v
             }
             Change::SyncRan { owner, ok, copied } => {
                 json!({ "owner": owner, "ok": ok, "copied": copied })
@@ -319,4 +361,11 @@ impl Change {
         e.check()?;
         Ok(e)
     }
+}
+
+fn event_state(e: &CalendarEvent) -> serde_json::Value {
+    serde_json::json!({
+        "event": e.id, "calendar": e.calendar, "sequence": e.sequence,
+        "status": e.status, "freeBusyStatus": e.free_busy_status,
+    })
 }

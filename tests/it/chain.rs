@@ -47,7 +47,7 @@ struct World {
 
 impl World {
     fn now(&self) -> Instant {
-        Instant::from_unix_ms(*self.now.lock().unwrap())
+        Instant::from_unix_ms(*self.now.lock().unwrap()).expect("the clock")
     }
 
     fn emit(
@@ -289,7 +289,9 @@ impl Calendar {
                 NewReminder {
                     event,
                     trigger: Trigger::BeforeStart(60),
-                    to: guest,
+                    to: Some(guest),
+                    rule: None,
+                    about: None,
                 },
             )
             .await?;

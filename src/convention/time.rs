@@ -1,6 +1,9 @@
-//! Time (the owner's ruling: RFC 9557, the RFC 3339 timestamp with the IANA
-//! zone name in brackets; plain RFC 3339 where only the instant matters,
-//! as in the CloudEvents `time` attribute).
+//! Time: RFC 9557 (the RFC 3339 timestamp with the IANA zone name in
+//! brackets), and plain RFC 3339 where only the instant matters, as in the
+//! CloudEvents `time` attribute.
+//!
+//! RFC 3339 writes a year with four digits, so instants and dates hold the
+//! years 0000 to 9999 only: nothing can be written that cannot be read.
 //!
 //! * An [`Instant`] is a point in time in UTC with millisecond resolution.
 //!   Text form: RFC 3339. Written always in UTC with milliseconds,
@@ -26,28 +29,39 @@ use std::fmt;
 pub struct Instant(i64);
 
 const MS_PER_DAY: i64 = 86_400_000;
+/// 0000-01-01 and 9999-12-31 as days since 1970-01-01.
+const FIRST_DAY: i64 = -719_528;
+const LAST_DAY: i64 = 2_932_896;
+
+fn out_of_years() -> Refusal {
+    Refusal::invalid("time: years 0000 to 9999")
+}
 
 impl Instant {
-    pub const fn from_unix_ms(ms: i64) -> Self {
-        Instant(ms)
+    /// Refused outside the years 0000 to 9999.
+    pub fn from_unix_ms(ms: i64) -> Result<Self> {
+        if (FIRST_DAY..=LAST_DAY).contains(&ms.div_euclid(MS_PER_DAY)) {
+            Ok(Instant(ms))
+        } else {
+            Err(out_of_years())
+        }
     }
     pub const fn unix_ms(self) -> i64 {
         self.0
     }
-    pub const fn plus_ms(self, ms: i64) -> Self {
-        Instant(self.0 + ms)
+    /// Refused when the result is outside the years 0000 to 9999.
+    pub fn plus_ms(self, ms: i64) -> Result<Self> {
+        Self::from_unix_ms(self.0.checked_add(ms).ok_or_else(out_of_years)?)
     }
-    pub const fn plus_minutes(self, minutes: i64) -> Self {
-        Instant(self.0 + minutes * 60_000)
+    /// Refused when the result is outside the years 0000 to 9999.
+    pub fn plus_minutes(self, minutes: i64) -> Result<Self> {
+        self.plus_ms(minutes.checked_mul(60_000).ok_or_else(out_of_years)?)
     }
 
     /// Reads the RFC 3339 text form with `Z`.
     pub fn parse(text: &str) -> Result<Self> {
-        let bad = || {
-            Refusal::invalid(format!(
-                "instant {text:?}: RFC 3339, YYYY-MM-DDTHH:MM:SS[.f{{1,3}}](Z|+HH:MM|-HH:MM)"
-            ))
-        };
+        let bad =
+            || Refusal::invalid("instant: RFC 3339, YYYY-MM-DDTHH:MM:SS[.f{1,3}](Z|+HH:MM|-HH:MM)");
         let b = text.as_bytes();
         // ASCII only: below, the text is cut at byte positions.
         if !text.is_ascii() || b.len() < 20 || b[10] != b'T' || b[13] != b':' || b[16] != b':' {
@@ -103,19 +117,16 @@ impl Instant {
                 if z[0] == b'-' { -m } else { m }
             }
         };
-        Ok(Instant(
-            date.days_since_epoch() * MS_PER_DAY + ((h * 60 + m) * 60 + s) * 1000 + ms
-                - offset_min * 60_000,
-        ))
+        let at = date.days_since_epoch() * MS_PER_DAY + ((h * 60 + m) * 60 + s) * 1000 + ms
+            - offset_min * 60_000;
+        // An offset can push the instant where it cannot be written back.
+        Instant::from_unix_ms(at).map_err(|_| bad())
     }
 
     /// The date and the milliseconds into that date, in UTC.
     pub fn utc_date(self) -> (Date, i64) {
         let days = self.0.div_euclid(MS_PER_DAY);
-        (
-            Date::from_days_since_epoch(days),
-            self.0.rem_euclid(MS_PER_DAY),
-        )
+        (Date::civil(days), self.0.rem_euclid(MS_PER_DAY))
     }
 }
 
@@ -163,7 +174,7 @@ impl Zone {
         if ok {
             Ok(Zone(s.to_owned()))
         } else {
-            Err(Refusal::invalid(format!("zone name {s:?}")))
+            Err(Refusal::invalid("zone name"))
         }
     }
     pub fn utc() -> Self {
@@ -211,11 +222,7 @@ pub struct ZonedTime {
 
 impl ZonedTime {
     pub fn parse(text: &str) -> Result<Self> {
-        let bad = || {
-            Refusal::invalid(format!(
-                "zoned time {text:?}: RFC 9557, <instant>Z[<IANA zone>]"
-            ))
-        };
+        let bad = || Refusal::invalid("zoned time: RFC 9557, <instant>Z[<IANA zone>]");
         let (instant, rest) = text.split_once('[').ok_or_else(bad)?;
         let zone = rest.strip_suffix(']').ok_or_else(bad)?;
         let zone = zone.strip_prefix('!').unwrap_or(zone);
@@ -270,7 +277,7 @@ impl Date {
         if (0..=9999).contains(&year) && day >= 1 && day <= days_in {
             Ok(Date { year, month, day })
         } else {
-            Err(Refusal::invalid(format!("date {year}-{month}-{day}")))
+            Err(Refusal::invalid("no such date"))
         }
     }
 
@@ -279,10 +286,10 @@ impl Date {
         let b = s.as_bytes();
         let digits = |r: std::ops::Range<usize>| b[r].iter().all(u8::is_ascii_digit);
         if b.len() != 10 || b[4] != b'-' || b[7] != b'-' || !digits(0..4) {
-            return Err(Refusal::invalid(format!("date {s:?}: YYYY-MM-DD")));
+            return Err(Refusal::invalid("date: YYYY-MM-DD"));
         }
         if !digits(5..7) || !digits(8..10) {
-            return Err(Refusal::invalid(format!("date {s:?}: YYYY-MM-DD")));
+            return Err(Refusal::invalid("date: YYYY-MM-DD"));
         }
         let n = |r: std::ops::Range<usize>| s[r].parse::<i32>().unwrap_or(-1);
         Date::new(n(0..4), n(5..7) as u8, n(8..10) as u8)
@@ -310,8 +317,18 @@ impl Date {
         era * 146_097 + doe - 719_468
     }
 
-    /// The date a number of days after 1970-01-01.
-    pub fn from_days_since_epoch(days: i64) -> Self {
+    /// The date a number of days after 1970-01-01. Refused outside the years
+    /// 0000 to 9999.
+    pub fn from_days_since_epoch(days: i64) -> Result<Self> {
+        if (FIRST_DAY..=LAST_DAY).contains(&days) {
+            Ok(Date::civil(days))
+        } else {
+            Err(out_of_years())
+        }
+    }
+
+    /// `days` is within the years 0000 to 9999.
+    fn civil(days: i64) -> Self {
         let z = days + 719_468;
         let era = z.div_euclid(146_097);
         let doe = z - era * 146_097;

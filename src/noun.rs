@@ -16,18 +16,65 @@ use crate::convention::address::Address;
 use crate::convention::agent::Refusal;
 use crate::convention::id::AnyId;
 use crate::convention::party::Party;
+use crate::convention::reference::Reference;
 use crate::id::*;
 use crate::time::{Date, Instant, LocalTime, Span, Weekday, When, Zone};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// A calendar: a named collection of events owned by one person.
+/// Whose calendar it is: a person, or a shared mailbox.
+///
+/// JSON: `{"person": "<uuid>"}` or `{"mailbox": "<uuid>"}`. A bare person id,
+/// the form before contract 0.5, is still read. Members a reader does not
+/// know are ignored; exactly one of the two is there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase", try_from = "OwnerWire")]
+pub enum Owner {
+    Person(PersonId),
+    Mailbox(MailboxId),
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum OwnerWire {
+    Bare(PersonId),
+    Tagged {
+        person: Option<PersonId>,
+        mailbox: Option<MailboxId>,
+    },
+}
+
+impl TryFrom<OwnerWire> for Owner {
+    type Error = Refusal;
+    fn try_from(w: OwnerWire) -> Result<Owner> {
+        match w {
+            OwnerWire::Bare(p)
+            | OwnerWire::Tagged {
+                person: Some(p),
+                mailbox: None,
+            } => Ok(Owner::Person(p)),
+            OwnerWire::Tagged {
+                person: None,
+                mailbox: Some(m),
+            } => Ok(Owner::Mailbox(m)),
+            OwnerWire::Tagged { .. } => Err(Refusal::invalid("an owner is a person or a mailbox")),
+        }
+    }
+}
+
+impl From<PersonId> for Owner {
+    fn from(person: PersonId) -> Self {
+        Owner::Person(person)
+    }
+}
+
+/// A calendar: a named collection of events with one owner.
 /// CalDAV: a calendar collection; JMAP: `Calendar`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Calendar {
     pub id: CalendarId,
-    pub owner: PersonId,
+    pub owner: Owner,
     pub name: String,
 }
 
@@ -435,11 +482,7 @@ pub struct Booking {
 
 impl Booking {
     pub fn span(&self) -> Span {
-        Span::new(
-            self.start,
-            self.start.plus_minutes(i64::from(self.length_minutes)),
-        )
-        .expect("lengths are at least one minute")
+        Span::lasting(self.start, i64::from(self.length_minutes) * 60_000)
     }
 }
 
@@ -488,16 +531,24 @@ pub enum Trigger {
     At(Instant),
 }
 
-/// A reminder of an event (iCalendar `VALARM`, JSCalendar `alerts`). It is
-/// delivered by the mail family's send operation.
+/// A reminder of an event (iCalendar `VALARM`, JSCalendar `alerts`). It goes
+/// to a party, delivered by the mail family's send operation, or to a rule,
+/// which reacts to `cal.reminder.due`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Reminder {
     pub id: ReminderId,
     pub event: CalendarEventId,
     pub trigger: Trigger,
-    /// Personal; `None` after erasure.
+    /// Personal; `None` after erasure, and for a reminder to a rule.
     pub to: Option<Party>,
+    /// The rule it is for, `<family>.<slot or noun>.<rule>`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rule: Option<String>,
+    /// What the reminder is about, in the family that asked for it; it comes
+    /// back in `cal.reminder.due`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<Reference>,
 }
 
 /// What a person may do with a calendar shared to them (JMAP calendar

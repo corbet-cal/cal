@@ -1,8 +1,8 @@
 //! The event envelope: a CloudEvents 1.0 event in the JSON event format.
 //!
-//! The owner's ruling (`CONVENTIONS.md`): every event a
-//! family publishes is a CloudEvents 1.0 event. The standard attributes
-//! carry what happened and where:
+//! Every event a family publishes is a CloudEvents 1.0 event
+//! (`CONVENTIONS.md`), so that one envelope serves many tools. The standard
+//! attributes carry what happened and where:
 //!
 //! | CloudEvents | Here | Value |
 //! |---|---|---|
@@ -23,9 +23,9 @@
 //! | Extension | Meaning |
 //! |---|---|
 //! | `causationid` | the `id` of the event this one reacted to |
-//! | `origin` | instead of `causationid`: the outside stimulus, `<system>/<kind>/<value>` |
+//! | `origin` | instead of `causationid`: the outside stimulus, `<system>/<kind>/<value>`; the value is an adapter's opaque id, never a Message-ID or an address |
 //! | `correlationid` | the process run: the same value on every event of one run |
-//! | `actor` | `person/<uuid>`, `agent/<uuid of the person>/<agent name>`, `rule/<family>.<slot or noun>.<rule>` or `outside/<system>/<kind>/<value>` |
+//! | `actor` | `person/<uuid>`, `agent/<uuid of the person>/<agent name>`, `rule/<family>.<slot or noun>.<rule>` or `outside/<system>/<kind>/<value>`; a reader keeps any other tag and grants it nothing |
 //! | `contract` | the major version of the emitting family's contract (integer) |
 //!
 //! The names `causationid` and `correlationid` follow the usage of event
@@ -70,9 +70,7 @@ pub fn check_kind(kind: &str) -> Result<()> {
     let parts: Vec<&str> = kind.split('.').collect();
     match parts.as_slice() {
         [f, noun, verb] if is_family(f) && word(noun, 1, 32) && word(verb, 1, 32) => Ok(()),
-        _ => Err(Refusal::invalid(format!(
-            "event type {kind:?}: <family>.<noun>.<past verb>"
-        ))),
+        _ => Err(Refusal::invalid("event type: <family>.<noun>.<past verb>")),
     }
 }
 
@@ -82,9 +80,9 @@ pub fn check_operation(name: &str) -> Result<()> {
     let parts: Vec<&str> = name.split('.').collect();
     match parts.as_slice() {
         [f, s, verb] if is_family(f) && word(s, 1, 32) && word(verb, 1, 48) => Ok(()),
-        _ => Err(Refusal::invalid(format!(
-            "operation {name:?}: <family>.<slot or noun>.<verb>"
-        ))),
+        _ => Err(Refusal::invalid(
+            "operation: <family>.<slot or noun>.<verb>",
+        )),
     }
 }
 
@@ -93,7 +91,8 @@ pub fn check_operation(name: &str) -> Result<()> {
 pub struct Source {
     pub family: String,
     pub slot: String,
-    /// The adapter and product version, when an adapter emitted it.
+    /// The adapter's name, when an adapter emitted it: printable ASCII,
+    /// no blank, no `/`.
     pub adapter: Option<String>,
 }
 
@@ -106,23 +105,31 @@ impl Source {
         }
     }
 
+    /// The rules of the text form, so that nothing is written that cannot
+    /// be read back.
+    pub fn check(&self) -> Result<()> {
+        let adapter_ok = self
+            .adapter
+            .as_deref()
+            .is_none_or(|a| !a.is_empty() && a.bytes().all(|b| b.is_ascii_graphic() && b != b'/'));
+        if is_family(&self.family) && is_slot(&self.slot) && adapter_ok {
+            Ok(())
+        } else {
+            Err(Refusal::invalid("source: /<family>/<slot>[/<adapter>]"))
+        }
+    }
+
     fn parse(s: &str) -> Result<Self> {
-        let bad = || Refusal::invalid(format!("source {s:?}: /<family>/<slot>[/<adapter>]"));
+        let bad = || Refusal::invalid("source: /<family>/<slot>[/<adapter>]");
         let rest = s.strip_prefix('/').ok_or_else(bad)?;
         let mut parts = rest.splitn(3, '/');
-        let family = parts.next().filter(|f| is_family(f)).ok_or_else(bad)?;
-        let slot = parts.next().filter(|f| is_slot(f)).ok_or_else(bad)?;
-        let adapter = parts.next();
-        if adapter
-            .is_some_and(|a| a.is_empty() || !a.bytes().all(|b| b.is_ascii_graphic() && b != b'/'))
-        {
-            return Err(bad());
-        }
-        Ok(Source {
-            family: family.to_owned(),
-            slot: slot.to_owned(),
-            adapter: adapter.map(str::to_owned),
-        })
+        let source = Source {
+            family: parts.next().ok_or_else(bad)?.to_owned(),
+            slot: parts.next().ok_or_else(bad)?.to_owned(),
+            adapter: parts.next().map(str::to_owned),
+        };
+        source.check()?;
+        Ok(source)
     }
 
     fn text(&self) -> String {
@@ -140,6 +147,8 @@ pub enum Cause {
     Event(EnvelopeId),
     /// A stimulus from outside our families: a web request, a product's
     /// webhook, a mail from a stranger (`origin`). The chain starts here.
+    /// The value is an adapter's opaque id, never a Message-ID or an
+    /// address.
     Outside(External),
 }
 
@@ -155,6 +164,9 @@ pub enum Actor {
     Rule(String),
     /// Someone outside, known only to a product (a guest on a web page).
     Outside(External),
+    /// The whole text of an actor of a kind added after this release. It
+    /// acts for nobody, so no grant allows it anything. Never sent.
+    Other(String),
 }
 
 fn external_text(e: &External) -> String {
@@ -165,9 +177,9 @@ fn parse_external(s: &str) -> Result<External> {
     let mut p = s.splitn(3, '/');
     match (p.next(), p.next(), p.next()) {
         (Some(sys), Some(kind), Some(value)) => External::new(sys, kind, value),
-        _ => Err(Refusal::invalid(format!(
-            "outside reference {s:?}: <system>/<kind>/<value>"
-        ))),
+        _ => Err(Refusal::invalid(
+            "outside reference: <system>/<kind>/<value>",
+        )),
     }
 }
 
@@ -179,6 +191,8 @@ impl Actor {
             Actor::Agent { .. } => Err(Refusal::invalid("agent name: 1 to 128 characters")),
             Actor::Rule(rule) => check_operation(rule),
             Actor::Outside(e) => e.check(),
+            Actor::Other(text) if !text.is_empty() && !KNOWN_ACTORS.contains(&tag(text)) => Ok(()),
+            Actor::Other(_) => Err(Refusal::invalid("actor: a tag of its own")),
         }
     }
 
@@ -186,7 +200,7 @@ impl Actor {
     pub fn for_person(&self) -> Option<&PersonId> {
         match self {
             Actor::Person(p) | Actor::Agent { for_person: p, .. } => Some(p),
-            Actor::Rule(_) | Actor::Outside(_) => None,
+            Actor::Rule(_) | Actor::Outside(_) | Actor::Other(_) => None,
         }
     }
 
@@ -201,13 +215,14 @@ impl Actor {
             Actor::Agent { name, for_person } => format!("agent/{for_person}/{name}"),
             Actor::Rule(r) => format!("rule/{r}"),
             Actor::Outside(e) => format!("outside/{}", external_text(e)),
+            Actor::Other(text) => text.clone(),
         }
     }
 
     pub fn parse(s: &str) -> Result<Self> {
-        let bad = || Refusal::invalid(format!("actor {s:?}"));
-        let (tag, rest) = s.split_once('/').ok_or_else(bad)?;
-        let actor = match tag {
+        let bad = || Refusal::invalid("actor: <tag>/<id>");
+        let rest = s.split_once('/').map_or("", |(_, rest)| rest);
+        let actor = match tag(s) {
             "person" => Actor::Person(PersonId::parse(rest)?),
             "agent" => {
                 let (p, name) = rest.split_once('/').ok_or_else(bad)?;
@@ -218,11 +233,17 @@ impl Actor {
             }
             "rule" => Actor::Rule(rest.to_owned()),
             "outside" => Actor::Outside(parse_external(rest)?),
-            _ => return Err(bad()),
+            _ => Actor::Other(s.to_owned()),
         };
         actor.check()?;
         Ok(actor)
     }
+}
+
+const KNOWN_ACTORS: [&str; 4] = ["person", "agent", "rule", "outside"];
+
+fn tag(actor: &str) -> &str {
+    actor.split_once('/').map_or(actor, |(tag, _)| tag)
 }
 
 impl Serialize for Actor {
@@ -347,11 +368,12 @@ impl Envelope {
     /// actor, the data being an object, no envelope causing itself.
     pub fn check(&self) -> Result<()> {
         check_kind(&self.kind)?;
+        self.source.check()?;
         if self.kind.split('.').next() != Some(self.source.family.as_str()) {
-            return Err(Refusal::invalid(format!(
-                "type {} is not of family {}",
-                self.kind, self.source.family
-            )));
+            return Err(Refusal::invalid("type is not of the source's family"));
+        }
+        if let Cause::Outside(e) = &self.cause {
+            e.check()?;
         }
         self.actor.check()?;
         if self.cause == Cause::Event(self.id) {

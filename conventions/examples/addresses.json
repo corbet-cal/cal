@@ -27,6 +27,21 @@
       "input": "mailto:x@example.org",
       "normal": "x@example.org",
       "note": "a mailto: prefix is read and dropped"
+    },
+    {
+      "input": "+ann@example.org",
+      "normal": "+ann@example.org",
+      "note": "a + is a telephone number only without an @"
+    },
+    {
+      "input": "mailto:a%2Fb@example.org",
+      "normal": "a/b@example.org",
+      "note": "%XX of a mailto: is decoded"
+    },
+    {
+      "input": "o'neil_{x}@example.org",
+      "normal": "o'neil_{x}@example.org",
+      "note": "every character RFC 5322 allows without quotes"
     }
   ],
   "invalid": [
@@ -61,6 +76,22 @@
     {
       "input": "tel:0441234567",
       "why": "not E.164 (no +)"
+    },
+    {
+      "input": "a,b@example.org",
+      "why": "a comma needs quotes, which we refuse"
+    },
+    {
+      "input": "mailto:mailto:a@example.org",
+      "why": "a colon in the local part"
+    },
+    {
+      "input": "mailto:a%2@example.org",
+      "why": "a broken %XX"
+    },
+    {
+      "input": "\"a b\"@example.org",
+      "why": "a quoted local part"
     }
   ],
   "notNormal": [

@@ -41,13 +41,15 @@ Rules:
 2. **No Person noun.** A person belongs to the relationships family. The
    calendar holds a person id or a party (a person id, or an address and
    name as given). Personal fields never enter events and are erasable by
-   person or address (`store::PersonalData`).
+   person or address (`store::PersonalData`). A calendar has one owner, a
+   person or a shared mailbox (`noun::Owner`); no operation lists or creates
+   a mailbox's calendars yet.
 3. **Families call each other's published operations and react to each
    other's events.** The booking slot calls a `PlaceProvider` (the studio)
    and `Payments` (the money family); the exchange slot sends through
    `MailSend` (the mail family). Their events arrive through slot `h`.
 4. **A process lives in the family whose outcome it is.** It is plain
-   functions reacting to envelopes; `tests/chain.rs` runs a paid, recorded
+   functions reacting to envelopes; `tests/it/chain.rs` runs a paid, recorded
    consultation from the booking slot and prints the chain from the
    envelopes' causes.
 5. **Every operation is a useful primitive**: small, safe to repeat (an
@@ -55,6 +57,19 @@ Rules:
 6. **Every interface has contract tests** (`contract`), generic over the
    trait and async. The stand-in (`memory::Memory`, tests only) passes all
    of them; an adapter passes the same ones against its product.
+
+A link to another family holds while either side grows: a reader ignores what
+it does not know, a sender is checked (`CONVENTIONS.md`, section 5).
+
+## Across families
+
+* A timed event may end where it starts: a point in time, such as a deadline.
+  It makes nobody busy.
+* A reminder goes to a party or to a rule, and may name what it is `about` (a
+  `Reference` into another family). `cal.reminder.due` hands both back. No
+  clock behind the reminders is part of this crate.
+* `cal.calendar_event.updated` lists the changed members of the event in
+  `changed`, by name, without their values.
 
 ## The slots
 

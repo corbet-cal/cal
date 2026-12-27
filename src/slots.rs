@@ -15,10 +15,13 @@
 
 use crate::Result;
 use crate::convention::agent::Context;
+use crate::convention::agent::Refusal;
 use crate::convention::envelope::Envelope;
+use crate::convention::envelope::check_operation;
 use crate::convention::external::External;
 use crate::convention::id::AnyId;
 use crate::convention::party::Party;
+use crate::convention::reference::Reference;
 use crate::id::*;
 use crate::noun::*;
 use crate::time::{Instant, Span, Zone};
@@ -623,16 +626,37 @@ pub mod k {
 pub mod n {
     use super::*;
 
+    /// Exactly one of `to` and `rule` is given.
     #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
     pub struct NewReminder {
         pub event: CalendarEventId,
         pub trigger: Trigger,
-        pub to: Party,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub to: Option<Party>,
+        /// A rule instead of a party: `<family>.<slot or noun>.<rule>`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub rule: Option<String>,
+        /// Comes back in `cal.reminder.due`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub about: Option<Reference>,
+    }
+
+    impl NewReminder {
+        /// Every implementation calls it.
+        pub fn check(&self) -> Result<()> {
+            match (&self.to, &self.rule) {
+                (Some(_), None) => Ok(()),
+                (None, Some(rule)) => check_operation(rule),
+                _ => Err(Refusal::invalid("a reminder goes to a party or to a rule")),
+            }
+        }
     }
 
     /// Rules (contract-tested): a reminder of an unknown event is
     /// `not_found`; `before_start` is counted from the event's start; a
-    /// removed reminder never fires; each reminder fires once.
+    /// removed reminder never fires; each reminder fires once; it goes to a
+    /// party or to a rule, never both (`invalid`); what it is `about` comes
+    /// back in `cal.reminder.due`.
     pub trait Reminders: Send + Sync {
         fn add_reminder(
             &self,

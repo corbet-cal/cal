@@ -32,11 +32,23 @@
         "address": "guest@example.org"
       }
     },
-    {},
+    {}
+  ],
+  "ignored": [
     {
-      "unresolved": {
-        "address": "guest@example.org",
-        "email": "x"
+      "why": "a member added later inside",
+      "party": {
+        "unresolved": {
+          "address": "guest@example.org",
+          "email": "x"
+        }
+      }
+    },
+    {
+      "why": "a member added later beside",
+      "party": {
+        "person": "01936d2a-3c4f-7a1b-9c2d-4e5f60718293",
+        "later": 1
       }
     }
   ]

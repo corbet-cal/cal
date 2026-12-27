@@ -69,6 +69,14 @@
     {
       "text": "1799053200000",
       "why": "a number is not the text form"
+    },
+    {
+      "why": "the offset leads past year 9999",
+      "text": "9999-12-31T23:59:59-01:00"
+    },
+    {
+      "why": "the offset leads before year 0000",
+      "text": "0000-01-01T00:00:00+01:00"
     }
   ]
 }

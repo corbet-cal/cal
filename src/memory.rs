@@ -180,7 +180,7 @@ struct Inner {
 
 impl Inner {
     fn now(&self) -> Instant {
-        Instant::from_unix_ms(self.now)
+        Instant::from_unix_ms(self.now).expect("the clock is set from an instant")
     }
 
     fn emit(&mut self, cx: &Context, change: Change) -> Result<Envelope> {
@@ -230,7 +230,7 @@ impl Inner {
             .events
             .values()
             .filter(|e| {
-                self.calendars.get(&e.calendar).map(|c| &c.owner) == Some(person)
+                self.calendars.get(&e.calendar).map(|c| c.owner) == Some(Owner::Person(*person))
                     && e.free_busy_status == FreeBusyStatus::Busy
                     && e.status != EventStatus::Cancelled
                     && Some(e.id) != skip_event
@@ -255,7 +255,9 @@ impl Inner {
         let last = (window.end().unix_ms() + off).div_euclid(DAY) + 1;
         let mut out = Vec::new();
         for day in first..=last {
-            let date = Date::from_days_since_epoch(day);
+            let Ok(date) = Date::from_days_since_epoch(day) else {
+                continue;
+            };
             let windows: Vec<DayWindow> = match h.overrides.iter().find(|o| o.date == date) {
                 Some(o) => o.windows.clone(),
                 None => h
@@ -272,7 +274,9 @@ impl Inner {
                 let base = day * DAY - off;
                 let s = Instant::from_unix_ms(base + i64::from(w.from.minutes()) * 60_000);
                 let e = Instant::from_unix_ms(base + i64::from(w.to.minutes()) * 60_000);
-                if let Ok(span) = Span::new(s, e) {
+                if let (Ok(s), Ok(e)) = (s, e)
+                    && let Ok(span) = Span::new(s, e)
+                {
                     out.push(span);
                 }
             }
@@ -306,9 +310,11 @@ impl Inner {
         let mut out = Vec::new();
         for span in common {
             let mut s = span.start();
-            while s.plus_minutes(len) <= span.end() {
-                out.push(Span::new(s, s.plus_minutes(len))?);
-                s = s.plus_minutes(len);
+            while let Ok(end) = s.plus_minutes(len)
+                && end <= span.end()
+            {
+                out.push(Span::new(s, end)?);
+                s = end;
             }
         }
         Ok(out)
@@ -369,8 +375,9 @@ impl Inner {
             )));
         }
         event.sequence += 1;
+        let change = Change::updated(old, event.clone());
         self.events.insert(event.id, event.clone());
-        self.emit(cx, Change::EventUpdated(event.clone()))?;
+        self.emit(cx, change)?;
         Ok(event)
     }
 
@@ -545,7 +552,11 @@ impl<P: PlaceProvider, M: MailSend> Memory<P, M> {
             let at = match p.reminder.trigger {
                 Trigger::At(t) => t,
                 Trigger::BeforeStart(m) => match i.events.get(&p.reminder.event) {
-                    Some(e) => i.event_span(e).start().plus_minutes(-i64::from(m)),
+                    Some(e) => {
+                        let start = i.event_span(e).start();
+                        // Before year 0000 there is nothing to wait for.
+                        start.plus_minutes(-i64::from(m)).unwrap_or(start)
+                    }
                     None => continue,
                 },
             };
@@ -558,11 +569,13 @@ impl<P: PlaceProvider, M: MailSend> Memory<P, M> {
         for (at, id) in due {
             let p = i.reminders.get_mut(&id).expect("listed");
             p.fired = true;
-            let (cause, run, event) = (p.cause.clone(), p.run, p.reminder.event);
+            let (cause, run, r) = (p.cause.clone(), p.run, p.reminder.clone());
             let e = Change::ReminderDue {
                 reminder: id,
-                event,
+                event: r.event,
                 at,
+                rule: r.rule,
+                about: r.about,
             }
             .envelope_with(Actor::rule("cal.n.remind"), cause, run, now, ADAPTER)?;
             i.journal.push(e.clone());
@@ -581,7 +594,7 @@ impl<P: PlaceProvider, M: MailSend> Memory<P, M> {
     /// real system).
     pub fn add_meeting_type(&self, ty: MeetingType) -> Result<MeetingType> {
         let mut i = self.lock();
-        if i.calendars.get(&ty.calendar).map(|c| &c.owner) != Some(&ty.owner) {
+        if i.calendars.get(&ty.calendar).map(|c| c.owner) != Some(Owner::Person(ty.owner)) {
             return Err(Refusal::invalid(
                 "a meeting type writes into its owner's calendar",
             ));
@@ -682,7 +695,7 @@ impl<P: PlaceProvider, M: MailSend> CalendarStore for Memory<P, M> {
         let i = self.lock();
         Ok(i.calendars
             .values()
-            .filter(|c| &c.owner == owner)
+            .filter(|c| c.owner == Owner::Person(*owner))
             .cloned()
             .collect())
     }
@@ -703,7 +716,7 @@ impl<P: PlaceProvider, M: MailSend> CalendarStore for Memory<P, M> {
         }
         let cal = Calendar {
             id: CalendarId::mint()?,
-            owner: *owner,
+            owner: Owner::Person(*owner),
             name: name.to_owned(),
         };
         i.calendars.insert(cal.id, cal.clone());
@@ -1301,7 +1314,7 @@ impl<P: PlaceProvider, M: MailSend> Gateway for Memory<P, M> {
         }
         for (n, c) in candidates.iter().enumerate() {
             c.theirs.check()?;
-            if i.calendars.get(&c.ours).map(|c| &c.owner) != Some(person) {
+            if i.calendars.get(&c.ours).map(|c| c.owner) != Some(Owner::Person(*person)) {
                 return Err(Refusal::invalid(format!(
                     "calendar {} is not the person's",
                     c.ours
@@ -1535,6 +1548,7 @@ impl<P: PlaceProvider, M: MailSend> Keys for Memory<P, M> {
 
 impl<P: PlaceProvider, M: MailSend> Reminders for Memory<P, M> {
     async fn add_reminder(&self, cx: &Context, new: NewReminder) -> Result<Reminder> {
+        new.check()?;
         let mut i = self.lock();
         if let Some(r) = i.replay("cal.n.add_reminder", cx, &new)? {
             return Ok(r);
@@ -1546,7 +1560,9 @@ impl<P: PlaceProvider, M: MailSend> Reminders for Memory<P, M> {
             id: ReminderId::mint()?,
             event: new.event,
             trigger: new.trigger,
-            to: Some(new.to.clone()),
+            to: new.to.clone(),
+            rule: new.rule.clone(),
+            about: new.about.clone(),
         };
         i.reminders.insert(
             r.id,
@@ -1635,7 +1651,7 @@ impl<P: PlaceProvider, M: MailSend> Sharing for Memory<P, M> {
         let Some(cal) = i.calendars.get(&share.calendar) else {
             return nf("calendar", share.calendar);
         };
-        if cal.owner == share.person {
+        if cal.owner == Owner::Person(share.person) {
             return Err(Refusal::invalid("the owner needs no share"));
         }
         i.shares

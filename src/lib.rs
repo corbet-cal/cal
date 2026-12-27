@@ -6,7 +6,7 @@
 //! * the house convention as the calendar family implements it
 //!   ([`convention`]): ids, time, addresses, parties, product ids, the
 //!   event envelope and the agent conventions, each on the industry
-//!   standard the owner ruled (`CONVENTIONS.md`); it holds no calendar idea;
+//!   standard (`CONVENTIONS.md`); it holds no calendar idea;
 //! * the family's nouns ([`noun`], [`time`], [`id`]);
 //! * the central calendar interface ([`store::CalendarStore`]) and the
 //!   erasure of personal fields ([`store::PersonalData`]);

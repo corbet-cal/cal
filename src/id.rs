@@ -21,6 +21,7 @@ pub mod kind {
     crate::kind!(Pair, "pair");
     crate::kind!(Activity, "activity");
     crate::kind!(Preview, "preview");
+    crate::kind!(Mailbox, "mailbox");
 }
 
 pub type CalendarId = Id<kind::Calendar>;
@@ -34,3 +35,5 @@ pub type ConnectionId = Id<kind::Connection>;
 pub type PairId = Id<kind::Pair>;
 pub type ActivityId = Id<kind::Activity>;
 pub type PreviewId = Id<kind::Preview>;
+/// A shared mailbox, as the mail family identifies it.
+pub type MailboxId = Id<kind::Mailbox>;

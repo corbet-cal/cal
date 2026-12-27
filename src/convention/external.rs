@@ -1,7 +1,6 @@
 //! Ids of products and the adapter's durable id map.
 //!
-//! A product's id (a booking service's uid, an iCalendar `UID`, an RFC 5322
-//! `Message-Id`, a directory user name, a payment provider's charge id) is
+//! A product's id (a server's object id, an iCalendar `UID`, a directory user name, a payment provider's charge id) is
 //! never one of ours. It is an [`External`]: the system, the kind of thing
 //! in that system and the value as the system writes it. An adapter keeps
 //! the pairs of our id and the product's id in an [`IdMap`] that survives
@@ -18,7 +17,6 @@ use std::sync::Mutex;
 /// A product's id. `system` and `kind` are `[a-z0-9][a-z0-9._-]{0,63}`;
 /// `value` is 1 to 1024 characters, kept exactly.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct External {
     pub system: String,
     pub kind: String,
@@ -35,7 +33,7 @@ fn check_word(what: &str, s: &str) -> Result<()> {
         Ok(())
     } else {
         Err(Refusal::invalid(format!(
-            "external {what} {s:?}: [a-z0-9][a-z0-9._-]{{0,63}}"
+            "external {what}: [a-z0-9][a-z0-9._-]{{0,63}}"
         )))
     }
 }
@@ -96,8 +94,7 @@ impl IdMap for MemoryIdMap {
                 Ok(())
             } else {
                 Err(Refusal::conflict(format!(
-                    "{}/{} {} is bound to {bound}",
-                    theirs.system, theirs.kind, theirs.value
+                    "the product id is bound to {bound}"
                 )))
             };
         }
@@ -106,8 +103,7 @@ impl IdMap for MemoryIdMap {
             .any(|(e, o)| o == ours && e.system == theirs.system && e.kind == theirs.kind)
         {
             return Err(Refusal::conflict(format!(
-                "{ours} already has a {}/{} id",
-                theirs.system, theirs.kind
+                "{ours} already has an id of that system and kind"
             )));
         }
         pairs.insert(theirs.clone(), *ours);
@@ -132,14 +128,14 @@ impl IdMap for MemoryIdMap {
 pub async fn id_map<M: IdMap>(m: &M) {
     let ours = AnyId::mint().expect("mint");
     let other = AnyId::mint().expect("mint");
-    let theirs = External::new("calrs", "booking", "uid-1").expect("external");
+    let theirs = External::new("example", "message", "uid-1").expect("external");
     m.bind(&ours, &theirs).await.expect("bind");
     m.bind(&ours, &theirs)
         .await
         .expect("bind is safe to repeat");
     assert_eq!(m.ours(&theirs).await.expect("ours"), Some(ours));
     assert_eq!(
-        m.theirs(&ours, "calrs", "booking").await.expect("theirs"),
+        m.theirs(&ours, "example", "message").await.expect("theirs"),
         Some(theirs.clone())
     );
     assert_eq!(
@@ -147,12 +143,12 @@ pub async fn id_map<M: IdMap>(m: &M) {
         Err(super::agent::Code::Conflict),
         "a product id maps to one of ours"
     );
-    let second = External::new("calrs", "booking", "uid-2").expect("external");
+    let second = External::new("example", "message", "uid-2").expect("external");
     assert_eq!(
         m.bind(&ours, &second).await.map_err(|r| r.code),
         Err(super::agent::Code::Conflict),
         "one product id per system and kind"
     );
-    let unknown = External::new("calrs", "booking", "uid-3").expect("external");
+    let unknown = External::new("example", "message", "uid-3").expect("external");
     assert_eq!(m.ours(&unknown).await.expect("ours"), None);
 }

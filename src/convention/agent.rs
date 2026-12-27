@@ -1,6 +1,6 @@
 //! How callers, people and agents use a family's operations.
 //!
-//! The owner's ruling (`CONVENTIONS.md`):
+//! The forms (`CONVENTIONS.md`) are standards agents already speak:
 //! * the manifest is a Model Context Protocol (MCP) `tools/list` result:
 //!   each tool has `name`, `description`, `inputSchema` and `outputSchema`
 //!   (JSON Schema) and the MCP tool annotations (`readOnlyHint`,
@@ -61,8 +61,7 @@ impl Effect {
 }
 
 /// The refusal codes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Code {
     /// The caller's grant does not cover this.
     NotAllowed,
@@ -77,10 +76,20 @@ pub enum Code {
     Conflict,
     /// The family cannot answer now; repeating later may succeed.
     Unavailable,
+    /// A problem type added after this release, or another's, kept as it
+    /// came.
+    Other {
+        kind: String,
+        /// Optional in RFC 9457.
+        title: Option<String>,
+        status: u16,
+    },
 }
 
 /// The one refusal shape. JSON: an RFC 9457 problem details object,
 /// `{"type": "/problems/<code>", "title", "status", "detail", "approval"?}`.
+/// A refusal of an unknown type may lack `title` and `detail` (both optional
+/// in RFC 9457); its `reason` is then empty.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "Problem", into = "Problem")]
 pub struct Refusal {
@@ -98,11 +107,16 @@ const CODES: [(Code, &str, u16, &str); 6] = [
     (Code::Unavailable, "unavailable", 503, "Unavailable"),
 ];
 
-/// The problem type URI of a code (a relative reference until the owner
-/// names a published base).
-pub fn problem_type(code: Code) -> String {
-    let (_, slug, _, _) = CODES.iter().find(|c| c.0 == code).expect("every code");
-    format!("/problems/{slug}")
+/// The problem type URI of a code: a relative reference, as no published
+/// base is defined.
+pub fn problem_type(code: &Code) -> String {
+    match code {
+        Code::Other { kind, .. } => kind.clone(),
+        known => {
+            let (_, slug, _, _) = CODES.iter().find(|c| c.0 == *known).expect("every code");
+            format!("/problems/{slug}")
+        }
+    }
 }
 
 /// RFC 9457 problem details, with `approval` as an extension member.
@@ -110,21 +124,31 @@ pub fn problem_type(code: Code) -> String {
 struct Problem {
     #[serde(rename = "type")]
     kind: String,
-    title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    title: Option<String>,
     status: u16,
-    detail: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    detail: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     approval: Option<ApprovalId>,
 }
 
 impl From<Refusal> for Problem {
     fn from(r: Refusal) -> Problem {
-        let (_, _, status, title) = CODES.iter().find(|c| c.0 == r.code).expect("every code");
+        let kind = problem_type(&r.code);
+        let (title, status) = match r.code {
+            Code::Other { title, status, .. } => (title, status),
+            known => {
+                let (_, _, status, title) =
+                    CODES.iter().find(|c| c.0 == known).expect("every code");
+                (Some((*title).to_owned()), *status)
+            }
+        };
         Problem {
-            kind: problem_type(r.code),
-            title: (*title).to_owned(),
-            status: *status,
-            detail: r.reason,
+            kind,
+            title,
+            status,
+            detail: Some(r.reason).filter(|reason| !reason.is_empty()),
             approval: r.approval,
         }
     }
@@ -133,21 +157,20 @@ impl From<Refusal> for Problem {
 impl TryFrom<Problem> for Refusal {
     type Error = Refusal;
     fn try_from(p: Problem) -> Result<Refusal> {
-        let Some((code, _, status, _)) = CODES.iter().find(|c| problem_type(c.0) == p.kind) else {
-            return Err(Refusal::invalid(format!(
-                "unknown problem type {:?}",
-                p.kind
-            )));
+        let code = match CODES.iter().find(|c| problem_type(&c.0) == p.kind) {
+            Some((code, _, status, _)) if *status == p.status => code.clone(),
+            Some(_) => {
+                return Err(Refusal::invalid("the status is not the problem type's"));
+            }
+            None => Code::Other {
+                kind: p.kind,
+                title: p.title,
+                status: p.status,
+            },
         };
-        if *status != p.status {
-            return Err(Refusal::invalid(format!(
-                "problem type {} has status {status}, not {}",
-                p.kind, p.status
-            )));
-        }
         let r = Refusal {
-            code: *code,
-            reason: p.detail,
+            code,
+            reason: p.detail.unwrap_or_default(),
             approval: p.approval,
         };
         r.check()?;
@@ -186,15 +209,30 @@ impl Refusal {
         Self::of(Code::Unavailable, reason)
     }
 
+    /// The refusal of input that the JSON decoder rejected, giving only the
+    /// position. The decoder's own text can repeat the input: it must be
+    /// neither logged nor returned.
+    pub fn from_json(error: &serde_json::Error) -> Self {
+        // A value already parsed has no text position (line 0).
+        match error.line() {
+            0 => Self::invalid("JSON input does not have the expected form"),
+            line => Self::invalid(format!(
+                "JSON input refused at line {line}, column {}",
+                error.column()
+            )),
+        }
+    }
+
     /// An approval id is present exactly when the code is
-    /// `needs_approval`; the reason is not blank.
+    /// `needs_approval`; for our codes the reason is not blank.
     pub fn check(&self) -> Result<()> {
-        if (self.code == Code::NeedsApproval) != self.approval.is_some() {
+        let other = matches!(self.code, Code::Other { .. });
+        if !other && (self.code == Code::NeedsApproval) != self.approval.is_some() {
             return Err(Refusal::invalid(
                 "a refusal names an approval exactly when it needs one",
             ));
         }
-        if self.reason.trim().is_empty() {
+        if !other && self.reason.trim().is_empty() {
             return Err(Refusal::invalid("a refusal gives a reason"));
         }
         Ok(())
@@ -203,8 +241,13 @@ impl Refusal {
 
 impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let code = serde_json::to_value(self.code).unwrap_or_default();
-        write!(f, "{}: {}", code.as_str().unwrap_or("?"), self.reason)
+        let code = problem_type(&self.code);
+        let word = code.strip_prefix("/problems/").unwrap_or(&code);
+        f.write_str(&word.replace('-', "_"))?;
+        if !self.reason.is_empty() {
+            write!(f, ": {}", self.reason)?;
+        }
+        Ok(())
     }
 }
 
@@ -222,9 +265,9 @@ impl IdempotencyKey {
         if (1..=128).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_graphic()) {
             Ok(IdempotencyKey(s.to_owned()))
         } else {
-            Err(Refusal::invalid(format!(
-                "idempotency key {s:?}: 1 to 128 printable ASCII characters"
-            )))
+            Err(Refusal::invalid(
+                "idempotency key: 1 to 128 printable ASCII characters",
+            ))
         }
     }
     pub fn as_str(&self) -> &str {
@@ -492,7 +535,8 @@ impl Manifest {
     }
 }
 
-/// What a caller may do for a person.
+/// What a caller may do for a person. An unknown member or effect is
+/// refused on purpose: it gives rights.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Grant {
@@ -546,7 +590,6 @@ impl Grant {
 
 /// What a consequential call would do; producing it changes nothing.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Preview {
     pub operation: String,
     pub effect: Effect,
@@ -558,7 +601,8 @@ pub struct Preview {
     pub decision: String,
 }
 
-/// A parked call that waits for a person.
+/// A parked call that waits for a person. An unknown member or effect is
+/// refused on purpose: it gives rights.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Approval {
