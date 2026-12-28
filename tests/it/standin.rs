@@ -634,3 +634,101 @@ fn invalid_outside_cause_is_rejected_on_reminder_insert() {
     .expect_err("invalid outside cause");
     assert_eq!(err.code, Code::Invalid);
 }
+
+#[test]
+fn two_people_approving_different_cancellations_with_same_key_do_not_collide() {
+    use cal::convention::agent::{Code, Context, Effect, Grant};
+    use cal::convention::envelope::Actor;
+    use cal::noun::BookingStatus;
+    use cal::slots::a::Agent;
+    use cal::slots::b::{BookingRequest, Bookings};
+    let m = Memory::new();
+    let alice = m.seed_member("alice");
+    let bob = m.seed_member("bob");
+    let setup = |host: cal::id::PersonId, prefix: &str, guest_email: &str| {
+        let cal = block_on(m.create_calendar(&cx(&format!("{prefix}0")), &host, "bookings"))
+            .expect("calendar");
+        block_on(m.set_working_hours(&cx(&format!("{prefix}1")), office(&host))).expect("hours");
+        let ty = m.seed_meeting_type(contract::TypeSeed {
+            owner: host,
+            lengths: Lengths::single(30).unwrap(),
+            place: Place::Unset,
+            needs_approval: false,
+            needs_payment: false,
+            calendar: cal.id,
+        });
+        let guest = Party::Unresolved {
+            address: cal::convention::address::Address::parse(guest_email).unwrap(),
+            name: None,
+        };
+        let b = block_on(Bookings::book(
+            &m,
+            &cx(&format!("{prefix}2")),
+            BookingRequest {
+                meeting_type: ty.id,
+                guest,
+                start: contract::at(0, 10, 0),
+                booked_in_zone: Zone::utc(),
+                length_minutes: None,
+                offer: None,
+            },
+        ))
+        .expect("booking");
+        let agent_cx = Context {
+            actor: Actor::Agent {
+                name: "helper".into(),
+                for_person: host,
+            },
+            ..cx(&format!("{prefix}3"))
+        };
+        let grant = Grant {
+            for_person: host,
+            effects: vec![Effect::Read, Effect::Act],
+            operations: None,
+            until: None,
+        };
+        let err = block_on(Agent::call(
+            &m,
+            &agent_cx,
+            &grant,
+            "cal.b.cancel",
+            &serde_json::json!({ "booking": b.id }),
+        ))
+        .expect_err("needs approval");
+        assert_eq!(err.code, Code::NeedsApproval);
+        (b.id, err.approval.expect("approval id"))
+    };
+    let (b_alice, approval_alice) = setup(alice, "al", "g1@example.org");
+    let (b_bob, approval_bob) = setup(bob, "bo", "g2@example.org");
+    let alice_cx = Context {
+        actor: Actor::Person(alice),
+        ..cx("shared-dec")
+    };
+    let bob_cx = Context {
+        actor: Actor::Person(bob),
+        ..cx("shared-dec")
+    };
+    let first_alice =
+        block_on(Agent::decide(&m, &alice_cx, &approval_alice, true)).expect("alice decides");
+    let first_bob = block_on(Agent::decide(&m, &bob_cx, &approval_bob, true)).expect("bob decides");
+    assert_eq!(
+        block_on(Bookings::booking(&m, &b_alice))
+            .expect("alice booking")
+            .status,
+        BookingStatus::Cancelled
+    );
+    assert_eq!(
+        block_on(Bookings::booking(&m, &b_bob))
+            .expect("bob booking")
+            .status,
+        BookingStatus::Cancelled
+    );
+    assert_eq!(
+        block_on(Agent::decide(&m, &alice_cx, &approval_alice, true)).expect("alice replays"),
+        first_alice
+    );
+    assert_eq!(
+        block_on(Agent::decide(&m, &bob_cx, &approval_bob, true)).expect("bob replays"),
+        first_bob
+    );
+}

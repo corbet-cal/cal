@@ -1929,12 +1929,7 @@ impl<P: PlaceProvider, M: MailSend> Agent for Memory<P, M> {
             (a, env)
         };
         let out = if give {
-            let run_cx = Context {
-                actor: a.asked_by.clone(),
-                cause: Cause::Event(decided.id),
-                run: cx.run,
-                key: cx.key.derive("run"),
-            };
+            let run_cx = Context::reacting(a.asked_by.clone(), &decided, "run");
             self.run_operation(&run_cx, &a.operation, &a.input).await?
         } else {
             Value::Null
