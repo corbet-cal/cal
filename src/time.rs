@@ -204,8 +204,11 @@ impl TryFrom<String> for LocalTime {
 /// * timed: `{"utcStart", "utcEnd", "timeZone"}`;
 /// * whole days: `{"start": "YYYY-MM-DDT00:00:00", "showWithoutTime": true,
 ///   "duration": "P<n>D", "timeZone"}`.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(try_from = "WhenWire", into = "WhenWire")]
+///
+/// The variants can be written down directly; [`When::check`] says whether one holds, and one that does not is
+/// neither read nor written.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize)]
+#[serde(try_from = "WhenWire")]
 pub enum When {
     /// A timed event. Invariant: `end >= start`; equal is a point in time
     /// (a deadline, a moment something is due), which makes nobody busy.
@@ -258,6 +261,13 @@ impl From<When> for WhenWire {
     }
 }
 
+impl Serialize for When {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
+        self.check().map_err(serde::ser::Error::custom)?;
+        WhenWire::from(self.clone()).serialize(s)
+    }
+}
+
 impl TryFrom<WhenWire> for When {
     type Error = Refusal;
     fn try_from(w: WhenWire) -> Result<When> {
@@ -297,19 +307,32 @@ impl TryFrom<WhenWire> for When {
 
 impl When {
     pub fn timed(start: Instant, end: Instant, zone: Zone) -> Result<Self> {
-        if end >= start {
-            Ok(When::Timed { start, end, zone })
-        } else {
-            Err(Refusal::invalid("an event must not end before it starts"))
-        }
+        let when = When::Timed { start, end, zone };
+        when.check()?;
+        Ok(when)
     }
     pub fn all_day(first: Date, days: u32, zone: Zone) -> Result<Self> {
-        if days < 1 {
-            return Err(Refusal::invalid("an all-day event lasts at least one day"));
+        let when = When::AllDay { first, days, zone };
+        when.check()?;
+        Ok(when)
+    }
+
+    /// Whether the invariants hold.
+    pub fn check(&self) -> Result<()> {
+        match self {
+            When::Timed { start, end, .. } if end < start => {
+                Err(Refusal::invalid("an event must not end before it starts"))
+            }
+            When::Timed { .. } => Ok(()),
+            When::AllDay { days: 0, .. } => {
+                Err(Refusal::invalid("an all-day event lasts at least one day"))
+            }
+            // The last day must be a date that can be written.
+            When::AllDay { first, days, .. } => {
+                Date::from_days_since_epoch(first.days_since_epoch() + i64::from(*days) - 1)
+                    .map(drop)
+            }
         }
-        // The last day must be a date that can be written.
-        Date::from_days_since_epoch(first.days_since_epoch() + i64::from(days) - 1)?;
-        Ok(When::AllDay { first, days, zone })
     }
 
     pub fn zone(&self) -> &Zone {

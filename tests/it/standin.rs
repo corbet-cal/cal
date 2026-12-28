@@ -290,7 +290,8 @@ fn the_ends_of_the_years_are_refused_or_cut_not_panics() {
 #[test]
 fn decide_replay_is_bound_to_the_deciding_person() {
     use cal::convention::agent::{Code, Context, Effect, Grant};
-    use cal::convention::envelope::Actor;
+    use cal::convention::envelope::{Actor, Cause};
+    use cal::convention::external::External;
     use cal::slots::a::Agent;
     use cal::slots::b::{BookingRequest, Bookings};
     let m = Memory::new();
@@ -345,6 +346,18 @@ fn decide_replay_is_bound_to_the_deciding_person() {
     .expect_err("needs approval");
     assert_eq!(err.code, Code::NeedsApproval);
     let approval = err.approval.expect("approval id");
+    // a decision whose envelope would be refused changes nothing: the approval is still there afterwards
+    let nameless = Context {
+        actor: Actor::Person(host),
+        cause: Cause::Outside(External {
+            system: "example.org".into(),
+            kind: "message".into(),
+            value: String::new(),
+        }),
+        ..cx("dec0")
+    };
+    let err = block_on(Agent::decide(&m, &nameless, &approval, true)).expect_err("empty cause");
+    assert_eq!(err.code, Code::Invalid);
     let host_cx = Context {
         actor: Actor::Person(host),
         ..cx("dec1")
@@ -731,4 +744,75 @@ fn two_people_approving_different_cancellations_with_same_key_do_not_collide() {
         block_on(Agent::decide(&m, &bob_cx, &approval_bob, true)).expect("bob replays"),
         first_bob
     );
+}
+
+#[test]
+fn a_booking_that_would_run_past_the_last_instant_is_refused() {
+    use cal::convention::agent::Code;
+    use cal::noun::{DateOverride, DayWindow};
+    use cal::slots::b::{BookingRequest, Bookings};
+    use cal::time::Instant;
+    let m = Memory::new();
+    let host = m.seed_member("host");
+    let cal = block_on(m.create_calendar(&cx("lb0"), &host, "bookings")).unwrap();
+    block_on(m.set_working_hours(
+        &cx("lb1"),
+        WorkingHours {
+            owner: host,
+            time_zone: Zone::utc(),
+            weekly: vec![],
+            overrides: vec![DateOverride {
+                date: Date::new(9999, 12, 31).unwrap(),
+                windows: vec![DayWindow {
+                    from: LocalTime::new(9, 0).unwrap(),
+                    to: LocalTime::new(24, 0).unwrap(),
+                }],
+            }],
+        },
+    ))
+    .unwrap();
+    let ty = m.seed_meeting_type(contract::TypeSeed {
+        owner: host,
+        lengths: Lengths::single(30).unwrap(),
+        place: Place::Unset,
+        needs_approval: false,
+        needs_payment: false,
+        calendar: cal.id,
+    });
+    let at = |time: &str| Instant::parse(&format!("9999-12-31T{time}:00Z")).unwrap();
+    let ask = |start| BookingRequest {
+        meeting_type: ty.id,
+        guest: Party::Unresolved {
+            address: cal::convention::address::Address::parse("g@example.org").unwrap(),
+            name: None,
+        },
+        start,
+        booked_in_zone: Zone::utc(),
+        length_minutes: None,
+        offer: None,
+    };
+    let err = block_on(Bookings::book(&m, &cx("lb2"), ask(at("23:59")))).expect_err("too late");
+    assert_eq!(err.code, Code::Invalid);
+    let b = block_on(Bookings::book(&m, &cx("lb3"), ask(at("22:00")))).expect("fits");
+    let err = block_on(Bookings::reschedule(&m, &cx("lb4"), &b.id, at("23:59"))).expect_err("late");
+    assert_eq!(err.code, Code::Invalid);
+}
+
+#[test]
+fn whole_days_past_the_last_date_are_not_written() {
+    use cal::noun::NewEvent;
+    use cal::time::When;
+    let when = |days| When::AllDay {
+        first: Date::new(9999, 12, 31).unwrap(),
+        days,
+        zone: Zone::utc(),
+    };
+    assert!(serde_json::to_string(&when(1)).is_ok());
+    assert!(serde_json::to_string(&when(2)).is_err());
+    assert!(serde_json::to_string(&when(0)).is_err());
+    let m = Memory::new();
+    let host = m.seed_member("host");
+    let cal = block_on(m.create_calendar(&cx("wd0"), &host, "work")).unwrap();
+    let new = NewEvent::simple("too long", when(2));
+    assert!(block_on(m.create_event(&cx("wd1"), &cal.id, new)).is_err());
 }

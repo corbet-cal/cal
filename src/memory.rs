@@ -195,7 +195,9 @@ impl Inner {
         cx: &Context,
         input: &impl Serialize,
     ) -> Result<Option<T>> {
-        let input = serde_json::to_string(input).expect("plain data");
+        cx.check()?;
+        let input = serde_json::to_string(input)
+            .map_err(|_| Refusal::invalid("the input cannot be written"))?;
         match self.keys.get(&(op.to_owned(), cx.key.as_str().to_owned())) {
             Some((seen, out)) if *seen == input => serde_json::from_value(out.clone())
                 .map(Some)
@@ -967,6 +969,7 @@ impl<P: PlaceProvider, M: MailSend> Bookings for Memory<P, M> {
             if !t.lengths.offers(m) {
                 return Err(Refusal::invalid(format!("length {m} is not offered")));
             }
+            ends_in_time(req.start, m)?;
             if let Some(o) = &req.offer {
                 let now = i.now();
                 match i.offers.get(o) {
@@ -1072,6 +1075,7 @@ impl<P: PlaceProvider, M: MailSend> Bookings for Memory<P, M> {
         }
         let mut b = i.booking_in(id, &[BookingStatus::Requested, BookingStatus::Confirmed])?;
         let previous = b.span();
+        ends_in_time(start, b.length_minutes)?;
         b.start = start;
         let span = b.span();
         if !i.is_free(&b.host, span, Some(id))? {
@@ -1093,6 +1097,11 @@ impl<P: PlaceProvider, M: MailSend> Bookings for Memory<P, M> {
         i.remember("cal.b.reschedule", cx, &input, &b);
         Ok(b)
     }
+}
+
+/// A booking has its whole length: one that would run past the last instant is refused, not cut short.
+fn ends_in_time(start: Instant, minutes: u32) -> Result<()> {
+    Instant::from_unix_ms(start.unix_ms() + i64::from(minutes) * 60_000).map(drop)
 }
 
 impl<P: PlaceProvider, M: MailSend> Memory<P, M> {
